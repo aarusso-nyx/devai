@@ -1,12 +1,38 @@
 import { spawnSync as nodeSpawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { platform, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withAuthorityHostTestScope } from '../../../skills/tests/unit/authority-host-test-scope.js';
 import { executeTranslationValidation } from '../../src/commands/verify/translation.js';
 
-const observations = vi.hoisted(() => ({ isolatedArgv: [] as string[][] }));
+const observations = vi.hoisted(() => ({
+  isolatedArgv: [] as string[][],
+  macSandboxArgs: [] as string[][],
+  linuxDockerCalls: [] as { readonly args: string[]; readonly options: Record<string, unknown> }[],
+}));
+
+function isolatedResult(argv: readonly string[], linux: boolean) {
+  const path = argv.find((value) => value.includes('translation-execution-fixture.')) ?? '';
+  const stdout = linux ? 'DEVAI_TRANSLATION_ISOLATION_STARTED\n' : '';
+  if (path.endsWith('.mjs')) {
+    return { status: 1, signal: null, stdout, stderr: 'AssertionError: expected true' };
+  }
+  if (path.endsWith('.cjs')) {
+    return { status: 1, signal: null, stdout, stderr: 'ENOENT: fixture missing' };
+  }
+  if (path.endsWith('.ts')) {
+    return { status: 1, signal: null, stdout, stderr: 'SyntaxError: fixture invalid' };
+  }
+  if (path.endsWith('.tsx')) {
+    const error = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
+    return { status: null, signal: null, stdout, stderr: '', error };
+  }
+  if (path.endsWith('.mts')) {
+    return { status: null, signal: 'SIGTERM', stdout, stderr: '' };
+  }
+  return { status: 0, signal: null, stdout: `${stdout}ok`, stderr: '' };
+}
 
 vi.mock('@devai-nyx/authority', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@devai-nyx/authority')>();
@@ -14,29 +40,21 @@ vi.mock('@devai-nyx/authority', async (importOriginal) => {
   return {
     ...actual,
     spawnSync(command: string, args: readonly string[], options: Record<string, unknown>) {
-      if (command !== 'sandbox-exec') {
-        return childProcess.spawnSync(command, [...args], options);
+      if (command === 'sandbox-exec') {
+        const argv = args.slice(2);
+        observations.macSandboxArgs.push([...args]);
+        observations.isolatedArgv.push(argv);
+        return isolatedResult(argv, false);
       }
-      const argv = args.slice(2);
-      observations.isolatedArgv.push(argv);
-      const path = argv.find((value) => value.includes('translation-execution-fixture.')) ?? '';
-      if (path.endsWith('.mjs')) {
-        return { status: 1, signal: null, stdout: '', stderr: 'AssertionError: expected true' };
+      if (command === 'docker') {
+        const delimiter = args.indexOf('devai-translation-isolation');
+        if (delimiter < 0) throw new Error('LINUX_ISOLATION_DELIMITER_MISSING');
+        const argv = args.slice(delimiter + 1);
+        observations.linuxDockerCalls.push({ args: [...args], options });
+        observations.isolatedArgv.push(argv);
+        return isolatedResult(argv, true);
       }
-      if (path.endsWith('.cjs')) {
-        return { status: 1, signal: null, stdout: '', stderr: 'ENOENT: fixture missing' };
-      }
-      if (path.endsWith('.ts')) {
-        return { status: 1, signal: null, stdout: '', stderr: 'SyntaxError: fixture invalid' };
-      }
-      if (path.endsWith('.tsx')) {
-        const error = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
-        return { status: null, signal: null, stdout: '', stderr: '', error };
-      }
-      if (path.endsWith('.mts')) {
-        return { status: null, signal: 'SIGTERM', stdout: '', stderr: '' };
-      }
-      return { status: 0, signal: null, stdout: 'ok', stderr: '' };
+      return childProcess.spawnSync(command, [...args], options);
     },
   };
 });
@@ -265,6 +283,8 @@ describe('CLI shard 09 verify translation execution boundaries', () => {
   afterAll(() => harness.cleanup());
   beforeEach(() => {
     observations.isolatedArgv.length = 0;
+    observations.macSandboxArgs.length = 0;
+    observations.linuxDockerCalls.length = 0;
   });
 
   it('preserves exact runner argv and distinguishes every process failure class', async () => {
@@ -292,14 +312,56 @@ describe('CLI shard 09 verify translation execution boundaries', () => {
         'executes mts fixture',
       ],
     ]);
+    if (platform() === 'darwin') {
+      expect(observations.macSandboxArgs).toHaveLength(12);
+      expect(observations.linuxDockerCalls).toEqual([]);
+      for (const [index, args] of observations.macSandboxArgs.entries()) {
+        expect(args[0]).toBe('-p');
+        expect(args[1]).toContain('(deny network*)');
+        expect(args[1]).toContain('(deny file-write*');
+        expect(args.slice(2)).toEqual(observations.isolatedArgv[index]);
+      }
+    } else if (platform() === 'linux') {
+      expect(observations.macSandboxArgs).toEqual([]);
+      expect(observations.linuxDockerCalls).toHaveLength(12);
+      for (const [index, call] of observations.linuxDockerCalls.entries()) {
+        expect(call.args.slice(0, 5)).toEqual(['run', '--rm', '--network', 'none', '--mount']);
+        expect(call.args[5]).toMatch(
+          /^type=bind,src=.+\/.devai\/worktrees\/WT-TV-[a-f0-9]{16},dst=\/workspace,readonly$/,
+        );
+        expect(call.args.slice(6, 10)).toEqual([
+          '--mount',
+          expect.any(String),
+          '--workdir',
+          '/workspace',
+        ]);
+        expect(call.args[7]).toMatch(
+          /^type=bind,src=.+\/node_modules,dst=\/workspace\/node_modules,readonly$/,
+        );
+        expect(call.args.slice(10, 15)).toEqual([
+          'node:24-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd',
+          'sh',
+          '-c',
+          'printf \'%s\\n\' DEVAI_TRANSLATION_ISOLATION_STARTED; exec "$@"',
+          'devai-translation-isolation',
+        ]);
+        expect(call.args.slice(15)).toEqual(observations.isolatedArgv[index]);
+        expect(call.options).toEqual({ encoding: 'utf8', timeout: 120_000 });
+      }
+    } else {
+      throw new Error(`UNSUPPORTED_TEST_PLATFORM:${platform()}`);
+    }
+    const crashModes =
+      platform() === 'linux'
+        ? ['missing-file', 'load-error', 'infrastructure', 'infrastructure']
+        : ['missing-file', 'load-error', 'timeout', 'signal'];
     expect(result['executions']).toEqual([
       ...['base', 'candidate'].flatMap((phase) => [
         expect.objectContaining({ phase, outcome: 'pass', failure_mode: 'none' }),
         expect.objectContaining({ phase, outcome: 'fail', failure_mode: 'assertion' }),
-        expect.objectContaining({ phase, outcome: 'crash', failure_mode: 'missing-file' }),
-        expect.objectContaining({ phase, outcome: 'crash', failure_mode: 'load-error' }),
-        expect.objectContaining({ phase, outcome: 'crash', failure_mode: 'timeout' }),
-        expect.objectContaining({ phase, outcome: 'crash', failure_mode: 'signal' }),
+        ...crashModes.map((failure_mode) =>
+          expect.objectContaining({ phase, outcome: 'crash', failure_mode }),
+        ),
       ]),
     ]);
   });
