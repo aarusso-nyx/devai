@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withAuthorityHostTestScope } from '../../../skills/tests/unit/authority-host-test-scope.js';
@@ -19,6 +19,11 @@ const SECONDARY_TEST_REF = {
   suite: 'unit',
   path: SECONDARY_TEST_PATH,
   names: ['secondary behavior'],
+} as const;
+const SYMLINK_TEST_REF = {
+  suite: 'unit',
+  path: SYMLINK_TEST_PATH,
+  names: ['linked behavior'],
 } as const;
 
 let fixture: ReturnType<typeof createSelfContainedRepositoryFixture>;
@@ -67,7 +72,9 @@ function task(): Record<string, unknown> {
 }
 
 function witness(
-  refs: readonly (typeof TEST_REF | typeof SECONDARY_TEST_REF)[] = [TEST_REF],
+  refs: readonly (typeof TEST_REF | typeof SECONDARY_TEST_REF | typeof SYMLINK_TEST_REF)[] = [
+    TEST_REF,
+  ],
   overrides: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
   return {
@@ -122,7 +129,9 @@ function bindWitness(value: Record<string, unknown>): void {
 }
 
 async function validate(
-  refs: readonly (typeof TEST_REF | typeof SECONDARY_TEST_REF)[] = [TEST_REF],
+  refs: readonly (typeof TEST_REF | typeof SECONDARY_TEST_REF | typeof SYMLINK_TEST_REF)[] = [
+    TEST_REF,
+  ],
   overrides: Readonly<Record<string, unknown>> = {},
 ): Promise<Record<string, unknown>> {
   const value = witness(refs, overrides);
@@ -145,6 +154,20 @@ function beginOverlay(): void {
 function finishScenario(message: string): void {
   fixture.git(['add', '--all', '--', 'packages/cli/tests/unit']);
   fixture.git(['commit', '--quiet', '-m', `${message} overlay`]);
+  overlayCommit = fixture.git(['rev-parse', 'HEAD']);
+  writeText(SOURCE_PATH, 'export const translated = true;\n');
+  fixture.git(['add', '--', SOURCE_PATH]);
+  fixture.git(['commit', '--quiet', '-m', `${message} candidate`]);
+  candidateCommit = fixture.git(['rev-parse', 'HEAD']);
+}
+
+function finishTwoParentOverlayScenario(message: string): void {
+  fixture.git(['add', '--all', '--', 'packages/cli/tests/unit']);
+  fixture.git(['commit', '--quiet', '-m', `${message} overlay parent`]);
+  const overlayParent = fixture.git(['rev-parse', 'HEAD']);
+  fixture.git(['checkout', '--quiet', '--detach', baseCommit]);
+  fixture.git(['merge', '--quiet', '--no-ff', '--no-commit', overlayParent]);
+  fixture.git(['commit', '--quiet', '-m', `${message} two-parent overlay`]);
   overlayCommit = fixture.git(['rev-parse', 'HEAD']);
   writeText(SOURCE_PATH, 'export const translated = true;\n');
   fixture.git(['add', '--', SOURCE_PATH]);
@@ -206,7 +229,7 @@ beforeAll(() => {
     TEST_REF,
     SECONDARY_TEST_REF,
     { suite: 'unit', path: LEGACY_TEST_PATH, names: ['legacy behavior'] },
-    { suite: 'unit', path: SYMLINK_TEST_PATH, names: ['linked behavior'] },
+    SYMLINK_TEST_REF,
   ];
   writeJson('law/trace.json', {
     schemaVersion: '1.0.0',
@@ -247,8 +270,20 @@ describe('CLI shard 09 verify translation C overlay boundaries', () => {
         executeTranslationValidation({ witness: WITNESS_PATH, repoRoot: repository }),
       ),
     ).rejects.toThrow('DATABASE_URL_REQUIRED');
+    await expect(
+      withAuthorityHostTestScope(() =>
+        executeTranslationValidation({
+          witness: WITNESS_PATH,
+          repoRoot: repository,
+          databaseUrl: '',
+        }),
+      ),
+    ).rejects.toThrow('DATABASE_URL_REQUIRED');
 
     writeJson('.devai/state/tasks/TASK-9010.json', { ...task(), discipline: 'architect' });
+    await expect(validate()).rejects.toThrow('TRANSLATION_TASK_AUTHORITY_MISMATCH');
+
+    writeJson('.devai/state/tasks/TASK-9010.json', { ...task(), id: 'TASK-9011' });
     await expect(validate()).rejects.toThrow('TRANSLATION_TASK_AUTHORITY_MISMATCH');
 
     writeJson('.devai/state/tasks/TASK-9010.json', { ...task(), intent_diff: {} });
@@ -260,10 +295,10 @@ describe('CLI shard 09 verify translation C overlay boundaries', () => {
     beginOverlay();
     finishScenario('strategy reference preconditions');
     await expect(validate([TEST_REF], { strategy: 'regression', red_green: [] })).rejects.toThrow(
-      'TRANSLATION_WITNESS_INVALID',
+      /TRANSLATION_WITNESS_INVALID:.*"keyword":"minItems"/u,
     );
     await expect(validate([TEST_REF], { strategy: 'structural' })).rejects.toThrow(
-      'TRANSLATION_WITNESS_INVALID',
+      /TRANSLATION_WITNESS_INVALID:.*"keyword":"(?:const|enum)"/u,
     );
   });
 
@@ -295,6 +330,12 @@ describe('CLI shard 09 verify translation C overlay boundaries', () => {
     );
   });
 
+  it('rejects a two-parent overlay even when its first parent is the declared base', async () => {
+    beginOverlay();
+    finishTwoParentOverlayScenario('two-parent overlay');
+    await expect(validate()).rejects.toThrow('TEST_OVERLAY_PARENT_MISMATCH');
+  });
+
   it('requires the candidate to descend from the test overlay', async () => {
     beginOverlay();
     finishScenario('candidate ancestry');
@@ -318,6 +359,19 @@ describe('CLI shard 09 verify translation C overlay boundaries', () => {
     beginOverlay();
     finishScenarioWithNonTestOverlayPath('non-test overlay path');
     await expect(validate()).rejects.toThrow('TEST_OVERLAY_SCOPE_INVALID');
+  });
+
+  it('passes a regular-file overlay through boundary checks before final result validation', async () => {
+    beginOverlay();
+    finishScenario('regular-file overlay');
+    await expect(validate()).rejects.toThrow('VALIDATION_RESULT_INVALID');
+  });
+
+  it('passes an executable regular-file overlay through boundary checks before final result validation', async () => {
+    beginOverlay();
+    chmodSync(resolve(repository, TEST_PATH), 0o755);
+    finishScenario('executable overlay');
+    await expect(validate()).rejects.toThrow('VALIDATION_RESULT_INVALID');
   });
 
   it('rejects an overlay containing an unregistered test even when the cited test is present', async () => {
@@ -347,8 +401,9 @@ describe('CLI shard 09 verify translation C overlay boundaries', () => {
 
   it('rejects a registered test symlink after validating every raw diff record', async () => {
     beginOverlay();
+    rmSync(resolve(repository, TEST_PATH));
     symlinkSync('translation-shard-c-primary.test.ts', resolve(repository, SYMLINK_TEST_PATH));
     finishScenario('symlink test');
-    await expect(validate()).rejects.toThrow('TEST_OVERLAY_FILE_MODE_INVALID');
+    await expect(validate([SYMLINK_TEST_REF])).rejects.toThrow('TEST_OVERLAY_FILE_MODE_INVALID');
   });
 });
