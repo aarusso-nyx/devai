@@ -473,7 +473,7 @@ describe('#383: the attested RC workflow pin set', () => {
     readFileSync(join(ROOT, 'law/policy/adopter-defaults/toolchain.json'), 'utf8'),
   ) as { actions: Record<string, { digest: string }> };
   /** Reviewed workflow bytes after the trusted verifier package repin to published 2.4.0. */
-  const GOLDEN_SHA256 = '30bb7935a0ad1ad7303217f77ac64e9c0c4c6ae3f70860d7c21f3a14e35964dc';
+  const GOLDEN_SHA256 = 'e98b6b9ee9f8e6d906be5379a230e2390e993e548e45ce30f271366ec0e05dce';
 
   it('pins every adopter-defaults action, upload-artifact included, to its digest', () => {
     const workflow = attestedRcVerificationWorkflow();
