@@ -586,3 +586,5 @@ export async function runAgentCliAttempt(
       process.spawn_error === null,
   };
 }
+
+export * from './worker-session.js';

@@ -1,0 +1,233 @@
+/**
+ * The worker-harness decisions of ADR-MDL-0010. Everything here is pure; the attempt
+ * driver (agent-cli/worker-session.ts) applies it. No decision here creates authority: a
+ * continuation carries the task, role, worktree, sandbox and budget it was given.
+ */
+
+/** The flags of `campaign-execution.json` `harness.flags`; each defaults to off. */
+export interface HarnessFlags {
+  readonly completion_continuation: boolean;
+  readonly progress_updates: boolean;
+}
+
+export const HARNESS_FLAGS_OFF: HarnessFlags = Object.freeze({
+  completion_continuation: false,
+  progress_updates: false,
+});
+
+/** Limits mirrored from `campaign-execution.json` `harness.flags`; a contract test pins them. */
+export const HARNESS_LIMITS = Object.freeze({
+  max_continuations_per_task: 3,
+});
+
+/** A worker states a blocker with a line that starts with this marker. */
+export const BLOCKER_MARKER = 'BLOCKED:';
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/**
+ * The harness flags in force for a campaign: each flag's policy default, overridden by
+ * the campaign's own entry under `harness.campaigns`. A policy without a harness section,
+ * or a malformed one, leaves every flag off.
+ */
+export function harnessFlags(policy: unknown, campaignId?: string): HarnessFlags {
+  const harness = record(record(policy)?.['harness']);
+  const flags = record(harness?.['flags']);
+  if (flags === undefined) return HARNESS_FLAGS_OFF;
+  const campaign =
+    campaignId === undefined ? undefined : record(record(harness?.['campaigns'])?.[campaignId]);
+  const resolve = (name: keyof HarnessFlags): boolean => {
+    const override = campaign?.[name];
+    if (typeof override === 'boolean') return override;
+    return record(flags[name])?.['default'] === true;
+  };
+  return Object.freeze({
+    completion_continuation: resolve('completion_continuation'),
+    progress_updates: resolve('progress_updates'),
+  });
+}
+
+/** What one segment of a worker's host-CLI stream shows at its end. */
+export interface WorkerTurnObservation {
+  /** `end_turn`, `tool_use`, `max_tokens`, `refusal`, ...; null when no terminal event. */
+  readonly stop_reason: string | null;
+  /** The last model step carried text and no tool request. */
+  readonly text_only: boolean;
+  readonly final_text: string | null;
+  readonly refusal_category: string | null;
+  /** The host denied a permission: the work needs a protected approval. */
+  readonly permission_denied: boolean;
+}
+
+function streamEvents(stdout: string): Record<string, unknown>[] {
+  const events: Record<string, unknown>[] = [];
+  for (const line of stdout.split('\n')) {
+    if (line.trim().length === 0) continue;
+    try {
+      const event = record(JSON.parse(line));
+      if (event !== undefined) events.push(event);
+    } catch {
+      // A malformed line is the attempt parser's failure, not an observation.
+    }
+  }
+  return events;
+}
+
+interface Step {
+  id?: unknown;
+  text: string;
+  tools: boolean;
+}
+
+function category(value: unknown): string | null {
+  const details = record(value);
+  return typeof details?.['category'] === 'string' ? details['category'] : null;
+}
+
+function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnObservation {
+  // One model message may arrive as several stream events sharing its id.
+  const steps: Step[] = [];
+  let refusal: string | null = null;
+  for (const event of events) {
+    if (event['type'] !== 'assistant') continue;
+    const message = record(event['message']);
+    const content = Array.isArray(message?.['content']) ? (message['content'] as unknown[]) : [];
+    const id = message?.['id'];
+    let step = steps.at(-1);
+    if (step === undefined || id === undefined || step.id !== id) {
+      step = { id, text: '', tools: false };
+      steps.push(step);
+    }
+    for (const raw of content) {
+      const block = record(raw);
+      if (block?.['type'] === 'text' && typeof block['text'] === 'string')
+        step.text += block['text'];
+      if (block?.['type'] === 'tool_use' || block?.['type'] === 'server_tool_use')
+        step.tools = true;
+    }
+    refusal = category(message?.['stop_details']) ?? refusal;
+  }
+  const result = events.filter((event) => event['type'] === 'result').at(-1);
+  const denials = result?.['permission_denials'];
+  const last = steps.at(-1);
+  return {
+    stop_reason: typeof result?.['stop_reason'] === 'string' ? result['stop_reason'] : null,
+    text_only: last !== undefined && !last.tools && last.text.trim().length > 0,
+    final_text: typeof result?.['result'] === 'string' ? result['result'] : (last?.text ?? null),
+    refusal_category: category(result?.['stop_details']) ?? refusal,
+    permission_denied: Array.isArray(denials) && denials.length > 0,
+  };
+}
+
+function observeCodex(events: readonly Record<string, unknown>[]): WorkerTurnObservation {
+  const steps: Step[] = [];
+  for (const event of events) {
+    if (event['type'] !== 'item.completed') continue;
+    const item = record(event['item']);
+    if (item?.['type'] === 'reasoning') continue;
+    const message = item?.['type'] === 'agent_message';
+    steps.push({
+      text: message && typeof item['text'] === 'string' ? item['text'] : '',
+      tools: !message,
+    });
+  }
+  const failed = events.some(
+    (event) => event['type'] === 'turn.failed' || event['type'] === 'error',
+  );
+  const completed = events.some((event) => event['type'] === 'turn.completed');
+  const last = steps.at(-1);
+  return {
+    // Codex reports no stop reason; a completed turn is its natural end.
+    stop_reason: failed ? 'error' : completed ? 'end_turn' : null,
+    text_only: last !== undefined && !last.tools && last.text.trim().length > 0,
+    final_text: last !== undefined && !last.tools ? last.text : null,
+    refusal_category: null,
+    permission_denied: false,
+  };
+}
+
+/** Observe one host-CLI segment's stdout (claude stream-json or codex --json). */
+export function observeWorkerTurn(
+  runtime: 'claude-cli' | 'codex-cli',
+  stdout: string,
+): WorkerTurnObservation {
+  const events = streamEvents(stdout);
+  return runtime === 'claude-cli' ? observeClaude(events) : observeCodex(events);
+}
+
+/**
+ * The open checklist items of a task record: entries of `intent_diff.planned_files` the
+ * attempt has not changed (an entry ending `/` is open until a path under it changes).
+ * Read from the record and the worktree diff only, never from the worker's prose.
+ */
+export function openChecklistItems(
+  task: { readonly intent_diff?: { readonly planned_files?: readonly string[] } },
+  changed: readonly string[],
+): string[] {
+  const planned = task.intent_diff?.planned_files ?? [];
+  return planned.filter((entry) =>
+    entry.endsWith('/')
+      ? !changed.some((path) => path.startsWith(entry))
+      : !changed.includes(entry),
+  );
+}
+
+/** Whether the worker stated a blocker: a line of its final text starts with `BLOCKED:`. */
+export function statedBlocker(text: string | null): boolean {
+  return (text ?? '').split('\n').some((line) => line.trimStart().startsWith(BLOCKER_MARKER));
+}
+
+export type ContinuationStop =
+  | 'flag-off'
+  | 'cap-reached'
+  | 'not-end-turn'
+  | 'not-text-only'
+  | 'stated-blocker'
+  | 'protected-approval'
+  | 'refusal'
+  | 'checklist-complete'
+  | 'budget-exhausted';
+
+export type ContinuationDecision =
+  | { readonly continue: true; readonly open_items: readonly string[] }
+  | { readonly continue: false; readonly reason: ContinuationStop };
+
+/** Decide whether a finished segment continues (ADR-MDL-0010 decision 1). */
+export function decideContinuation(input: {
+  readonly enabled: boolean;
+  readonly observation: WorkerTurnObservation;
+  readonly open_items: readonly string[];
+  readonly continuations_used: number;
+  readonly remaining_ms?: number;
+}): ContinuationDecision {
+  const { observation } = input;
+  const stop = (reason: ContinuationStop): ContinuationDecision => ({ continue: false, reason });
+  if (!input.enabled) return stop('flag-off');
+  // A refusal, a denied permission or a stated blocker is never talked past.
+  if (observation.stop_reason === 'refusal' || observation.refusal_category !== null)
+    return stop('refusal');
+  if (observation.permission_denied) return stop('protected-approval');
+  if (statedBlocker(observation.final_text)) return stop('stated-blocker');
+  if (observation.stop_reason !== 'end_turn') return stop('not-end-turn');
+  if (!observation.text_only) return stop('not-text-only');
+  if (input.open_items.length === 0) return stop('checklist-complete');
+  if (input.continuations_used >= HARNESS_LIMITS.max_continuations_per_task)
+    return stop('cap-reached');
+  if (input.remaining_ms !== undefined && input.remaining_ms <= 0) return stop('budget-exhausted');
+  return { continue: true, open_items: [...input.open_items] };
+}
+
+/** The user message that continues a task with its open checklist items. */
+export function continuationMessage(openItems: readonly string[]): string {
+  return [
+    'The task is not complete. These planned files from the task record are not changed yet:',
+    ...openItems.map((item) => `- ${item}`),
+    'Continue the task within its declared boundary. If a planned file needs no change, say why.',
+    `If you cannot continue, reply with a line starting \`${BLOCKER_MARKER}\` and the reason.`,
+    'This message grants no new authority.',
+  ].join('\n');
+}

@@ -18,6 +18,7 @@ import { startHistory } from './history.js';
 
 export * from './extract.js';
 export * from './history.js';
+export * from './worker-harness.js';
 
 async function optionalModule<T>(name: string, load: () => Promise<T>): Promise<T> {
   try {
