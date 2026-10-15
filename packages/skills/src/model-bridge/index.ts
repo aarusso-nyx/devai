@@ -14,8 +14,10 @@ import { spawnSync } from '@devai-nyx/authority';
 import { providerReplySchema, replyProjectionIdentity } from '@devai-nyx/schemas';
 import { agentCliEnvironment } from '../agent-cli/index.js';
 import type { ReplySchemaName, StructuredReply } from './extract.js';
+import { startHistory } from './history.js';
 
 export * from './extract.js';
+export * from './history.js';
 
 async function optionalModule<T>(name: string, load: () => Promise<T>): Promise<T> {
   try {
@@ -845,13 +847,19 @@ export function createModelBridge(options: ModelBridgeOptions) {
           '@anthropic-ai/sdk',
           () => import('@anthropic-ai/sdk'),
         );
+        // ADR-MDL-0010: the system prompt and the (empty) tool list are fixed when the
+        // history starts; the request is derived from it and never edited afterwards.
+        const history = startHistory(messages.system, [], messages.user);
         const response = await new Anthropic({ apiKey }).messages.create(
           {
             model: options.model,
             max_tokens: call?.max_output_tokens ?? 4096,
             temperature: call?.temperature ?? 0,
-            system: messages.system,
-            messages: [{ role: 'user', content: messages.user }],
+            system: history.system,
+            messages: history.messages.map((message) => ({
+              role: 'user' as const,
+              content: message.content,
+            })),
             tools: [],
             ...(schema === undefined
               ? {}
