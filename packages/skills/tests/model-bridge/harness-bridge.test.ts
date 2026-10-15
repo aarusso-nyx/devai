@@ -176,6 +176,27 @@ describe('refusal routing on the Claude API', () => {
     expect(response.finish_reason).toBe('error');
   });
 
+  it('keeps the fallback refusal, reasoning_extraction included, apart from the routing event', async () => {
+    anthropicCreate
+      .mockResolvedValueOnce(refused('cyber'))
+      .mockResolvedValueOnce(refused('reasoning_extraction'));
+    const bridge = createModelBridge({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      refusal_fallback_model: 'claude-opus-4-8',
+    });
+    const response = await bridge.complete(messages, {});
+    expect(anthropicCreate).toHaveBeenCalledTimes(2);
+    expect(response.finish_reason).toBe('error');
+    expect(response.model).toBe('claude-opus-4-8');
+    expect(response.refusal).toEqual({
+      category: 'cyber',
+      refused_model: 'claude-opus-5-5',
+      routed_to: 'claude-opus-4-8',
+      terminal: { category: 'reasoning_extraction', model: 'claude-opus-4-8' },
+    });
+  });
+
   it('takes the fallback from model-runtime-registry.json and routes by category', () => {
     const registry = JSON.parse(
       readFileSync(
