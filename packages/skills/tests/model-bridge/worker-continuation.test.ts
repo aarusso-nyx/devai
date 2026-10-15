@@ -170,6 +170,8 @@ describe('continuation decision', () => {
     final_text: 'I stopped here.',
     refusal_category: null,
     permission_denied: false,
+    progress_updates: [],
+    max_tool_only_streak: 0,
   };
   const decide = (observation: Partial<WorkerTurnObservation>, extra = {}) =>
     decideContinuation({
