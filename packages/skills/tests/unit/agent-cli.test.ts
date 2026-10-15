@@ -189,6 +189,10 @@ describe('agent CLI invocation', () => {
       'gpt-x',
       '--config',
       'model_reasoning_effort="high"',
+      '--config',
+      'agents.max_depth=1',
+      '--config',
+      'agents.max_threads=2',
       '-',
     ]);
     expect(codex.args).not.toContain('--add-dir');
@@ -483,5 +487,32 @@ describe('agent CLI environment', () => {
     expect(seen['PATH']).toBe(process.env['PATH']);
     expect(seen['HOME']).toBe(process.env['HOME']);
     expect(seen['LC_DEVAI_PROBE']).toBe('locale-probe');
+  });
+
+  it('hands claude the subagent ceilings, which no caller variable can lift (ADR-MDL-0010)', async () => {
+    const cwd = worktree();
+    const { value: result } = await inScope(() =>
+      runAgentCliAttempt({
+        invocation: {
+          runtime: 'claude-cli',
+          command: process.execPath,
+          args: [FAKE, 'claude-env'],
+        },
+        cwd,
+        prompt: 'COMPOSED PROMPT BYTES',
+        timeoutMs: 10_000,
+        env: {
+          CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '99',
+          CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '99',
+        },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const seen = JSON.parse(readFileSync(join(cwd, 'fake-agent-env.json'), 'utf8')) as Record<
+      string,
+      string
+    >;
+    expect(seen['CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH']).toBe('1');
+    expect(seen['CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS']).toBe('2');
   });
 });
