@@ -9,6 +9,7 @@ to inspect the resulting repository.
 - [Path authority for multi-stack roots](path-authority.md)
 - [Exact forbidden-action authorizations](forbidden-action-authorizations.md)
 - [Opt-in GitHub Issues governance tracking](governance-tracking.md)
+- [Opt-in workflow skills and diagnostic hooks](workflow-skills.md)
 - [Stack-pack inventory](pack-resolution.md)
 - [Recipe reference](../reference/recipes/README.md)
 - [CLI reference](../reference/cli/index.md)
