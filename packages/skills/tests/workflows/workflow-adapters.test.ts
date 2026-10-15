@@ -1,0 +1,257 @@
+// ADR-GOV-0027 IA-001, IA-002: the workflow skill adapter follows
+// resources/workflows/README.md and fails closed with one code per rule.
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  buildWorkflowSkillPlan,
+  WORKFLOW_CORE_KEYS,
+  type WorkflowSkillFile,
+} from '../../src/workflows/index.js';
+
+const SOURCE = resolve(dirname(fileURLToPath(import.meta.url)), '../../resources/workflows');
+const SKILLS = [
+  'devai-backlog-harvest',
+  'devai-campaign',
+  'devai-resource-control',
+  'devai-review-control',
+];
+const roots: string[] = [];
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function temp(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  roots.push(root);
+  return root;
+}
+
+/** A copy of the canonical workflow sources the test may mutate. */
+function sources(): string {
+  const root = temp('devai-workflow-src-');
+  cpSync(SOURCE, root, { recursive: true });
+  return root;
+}
+
+function edit(root: string, relative: string, change: (text: string) => string): void {
+  const path = join(root, relative);
+  writeFileSync(path, change(readFileSync(path, 'utf8')));
+}
+
+function put(root: string, relative: string, content: string): void {
+  mkdirSync(dirname(join(root, relative)), { recursive: true });
+  writeFileSync(join(root, relative), content);
+}
+
+function split(markdown: string): { front: Record<string, unknown>; body: string } {
+  const match = /^---\n([\s\S]*?)\n---\n/u.exec(markdown);
+  if (match === null) throw new Error('no front matter');
+  return {
+    front: parseYaml(match[1] ?? '') as Record<string, unknown>,
+    body: markdown.slice(match[0].length),
+  };
+}
+
+function file(files: readonly WorkflowSkillFile[], path: string): string {
+  const found = files.find((candidate) => candidate.path === path);
+  if (found === undefined) throw new Error(`missing ${path}`);
+  return found.content;
+}
+
+function plan(options: { resourcesRoot?: string; target?: string; pinned?: string } = {}) {
+  return buildWorkflowSkillPlan({
+    targetRoot: options.target ?? temp('devai-workflow-target-'),
+    pinnedVersion: options.pinned ?? '2.7.0',
+    ...(options.resourcesRoot !== undefined && { resourcesRoot: options.resourcesRoot }),
+    reservedNames: ['devai-assess', 'devai-round'],
+  });
+}
+
+describe('workflow skill adapter outputs', () => {
+  it('plans one Claude SKILL.md and one Codex SKILL.md plus openai.yaml per skill', () => {
+    const result = plan();
+    expect(result.skills).toEqual(SKILLS);
+    expect(result.files.map((entry) => `${entry.host} ${entry.path}`)).toEqual(
+      SKILLS.flatMap((name) => [
+        `claude .claude/skills/${name}/SKILL.md`,
+        `codex .agents/skills/${name}/SKILL.md`,
+        `codex .agents/skills/${name}/agents/openai.yaml`,
+      ]),
+    );
+  });
+
+  it('keeps the body byte-identical and differs only in the overlay keys', () => {
+    const { files } = plan();
+    for (const name of SKILLS) {
+      const source = readFileSync(join(SOURCE, name, 'SKILL.md'), 'utf8');
+      const overlay = parseYaml(
+        readFileSync(join(SOURCE, name, 'claude.overlay.yaml'), 'utf8'),
+      ) as Record<string, unknown>;
+      const codex = file(files, `.agents/skills/${name}/SKILL.md`);
+      const claude = split(file(files, `.claude/skills/${name}/SKILL.md`));
+      expect(codex).toBe(source);
+      expect(claude.body).toBe(split(codex).body);
+      expect(claude.front).toEqual({ ...split(codex).front, ...overlay });
+      expect(
+        Object.keys(split(codex).front).every((key) => WORKFLOW_CORE_KEYS.includes(key as never)),
+      ).toBe(true);
+      expect(file(files, `.agents/skills/${name}/agents/openai.yaml`)).toBe(
+        readFileSync(join(SOURCE, name, 'agents', 'openai.yaml'), 'utf8'),
+      );
+    }
+  });
+
+  it('matches the generated-file snapshot', () => {
+    const { files } = plan();
+    expect(Object.fromEntries(files.map((entry) => [entry.path, entry.content]))).toMatchSnapshot();
+  });
+
+  it('accepts a target that already holds exactly the planned files', () => {
+    const target = temp('devai-workflow-target-');
+    for (const entry of plan().files) put(target, entry.path, entry.content);
+    expect(plan({ target }).files).toHaveLength(12);
+  });
+
+  it('accepts a previously installed file only while the receipt owns its bytes', () => {
+    const target = temp('devai-workflow-target-');
+    const path = '.claude/skills/devai-campaign/SKILL.md';
+    put(target, path, 'older generated bytes\n');
+    const install = (owned: ReadonlyMap<string, string>) =>
+      buildWorkflowSkillPlan({ targetRoot: target, pinnedVersion: '2.7.0', owned });
+    expect(() => install(new Map([[path, sha256('other bytes\n')]]))).toThrow(
+      /^WORKFLOW_SKILL_DUPLICATE: devai-campaign/u,
+    );
+    expect(install(new Map([[path, sha256('older generated bytes\n')]])).skills).toEqual(SKILLS);
+  });
+});
+
+describe('workflow skill adapter refusals', () => {
+  it('WORKFLOW_SKILL_INVOCATION_MISMATCH: an explicit-only overlay beside an implicit openai.yaml', () => {
+    const root = sources();
+    edit(root, 'devai-campaign/agents/openai.yaml', (text) =>
+      text.replace('allow_implicit_invocation: false', 'allow_implicit_invocation: true'),
+    );
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_INVOCATION_MISMATCH: devai-campaign/u,
+    );
+  });
+
+  it('WORKFLOW_SKILL_INVOCATION_MISMATCH: an implicit overlay beside an explicit-only openai.yaml', () => {
+    const root = sources();
+    edit(root, 'devai-review-control/agents/openai.yaml', (text) =>
+      text.replace('allow_implicit_invocation: true', 'allow_implicit_invocation: false'),
+    );
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_INVOCATION_MISMATCH: devai-review-control/u,
+    );
+  });
+
+  it.each([
+    ['!`cmd`', 'Run !`git status` first.'],
+    ['$ARGUMENTS', 'Use $ARGUMENTS as the round id.'],
+    ['${CLAUDE_*}', 'Read ${CLAUDE_SKILL_DIR}/notes.md.'],
+  ])('WORKFLOW_SKILL_HOST_SYNTAX: a shared body with %s', (_label, line) => {
+    const root = sources();
+    edit(root, 'devai-campaign/SKILL.md', (text) => `${text}\n${line}\n`);
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_HOST_SYNTAX: devai-campaign/u,
+    );
+  });
+
+  it.each([
+    [
+      'malformed YAML',
+      'interface:\n  display_name: "unterminated\npolicy:\n  allow_implicit_invocation: false\n',
+    ],
+    [
+      'a duplicate key',
+      'policy:\n  allow_implicit_invocation: false\npolicy:\n  allow_implicit_invocation: true\n',
+    ],
+    ['a missing policy', "interface:\n  display_name: 'DEVAI campaign'\n"],
+    ['a string policy value', "policy:\n  allow_implicit_invocation: 'false'\n"],
+    ['an unknown top-level key', 'policy:\n  allow_implicit_invocation: false\nimplicit: false\n'],
+    [
+      'an unknown policy key',
+      'policy:\n  allow_implicit_invocation: false\n  allow_implicit: false\n',
+    ],
+    ['a sequence at the top level', '- policy\n'],
+  ])('WORKFLOW_SKILL_OPENAI_YAML_INVALID: %s', (_label, content) => {
+    const root = sources();
+    writeFileSync(join(root, 'devai-campaign/agents/openai.yaml'), content);
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_OPENAI_YAML_INVALID: devai-campaign/u,
+    );
+  });
+
+  it.each([
+    '.codex/skills/devai-campaign/SKILL.md',
+    '.claude/skills/devai-campaign/SKILL.md',
+    '.agents/skills/devai-campaign/SKILL.md',
+    '.agents/skills/devai-campaign/extra.md',
+  ])('WORKFLOW_SKILL_DUPLICATE: a foreign %s in the target', (path) => {
+    const target = temp('devai-workflow-target-');
+    put(target, path, '---\nname: devai-campaign\ndescription: user copy\n---\n');
+    expect(() => plan({ target })).toThrow(/^WORKFLOW_SKILL_DUPLICATE: devai-campaign/u);
+  });
+
+  it('WORKFLOW_SKILL_DUPLICATE: a recipe of the same name', () => {
+    expect(() =>
+      buildWorkflowSkillPlan({
+        targetRoot: temp('devai-workflow-target-'),
+        pinnedVersion: '2.7.0',
+        reservedNames: ['devai-campaign'],
+      }),
+    ).toThrow(/^WORKFLOW_SKILL_DUPLICATE: devai-campaign/u);
+  });
+
+  it('WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: a pin older than the schema floor', () => {
+    expect(() => plan({ pinned: '2.6.2' })).toThrow(
+      /^WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: devai-backlog-harvest: workflow schema 1 needs DEVAI 2\.7\.0/u,
+    );
+  });
+
+  it('WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: an unknown schema version', () => {
+    const root = sources();
+    edit(root, 'devai-campaign/SKILL.md', (text) =>
+      text.replace("devai-workflow-schema: '1'", "devai-workflow-schema: '9'"),
+    );
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: devai-campaign/u,
+    );
+  });
+
+  it('WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: no schema version at all', () => {
+    const root = sources();
+    edit(root, 'devai-campaign/SKILL.md', (text) =>
+      text.replace("  devai-workflow-schema: '1'\n", ''),
+    );
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_SCHEMA_UNSUPPORTED: devai-campaign/u,
+    );
+  });
+
+  it('WORKFLOW_SKILL_SOURCE_INVALID: an overlay carrying a core key', () => {
+    const root = sources();
+    edit(root, 'devai-campaign/claude.overlay.yaml', (text) => `${text}description: other\n`);
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_SOURCE_INVALID: devai-campaign/u,
+    );
+  });
+
+  it('WORKFLOW_SKILL_SOURCE_INVALID: a shared SKILL.md carrying a Claude-only key', () => {
+    const root = sources();
+    edit(root, 'devai-campaign/SKILL.md', (text) =>
+      text.replace('license: Apache-2.0\n', 'license: Apache-2.0\neffort: high\n'),
+    );
+    expect(() => plan({ resourcesRoot: root })).toThrow(
+      /^WORKFLOW_SKILL_SOURCE_INVALID: devai-campaign/u,
+    );
+  });
+});
