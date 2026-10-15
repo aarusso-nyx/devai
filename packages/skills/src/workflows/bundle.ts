@@ -69,7 +69,8 @@ export type WorkflowSkillErrorCode =
   | 'WORKFLOW_SKILL_HOST_SYNTAX'
   | 'WORKFLOW_SKILL_OPENAI_YAML_INVALID'
   | 'WORKFLOW_SKILL_DUPLICATE'
-  | 'WORKFLOW_SKILL_SCHEMA_UNSUPPORTED';
+  | 'WORKFLOW_SKILL_SCHEMA_UNSUPPORTED'
+  | 'WORKFLOW_SKILL_DRIFT';
 
 export interface WorkflowSkillError extends Error {
   readonly code: WorkflowSkillErrorCode;
@@ -319,7 +320,18 @@ function assertNoDuplicate(
           const stat = lstatSync(absolute);
           if (!stat.isFile()) return false;
           const digest = sha256Text(readFileSync(absolute, 'utf8'));
-          return digest === sha256Text(file.content) || owned.get(file.path) === digest;
+          const recorded = owned.get(file.path);
+          if (
+            recorded !== undefined &&
+            digest !== recorded &&
+            digest !== sha256Text(file.content)
+          ) {
+            throw workflowSkillError(
+              'WORKFLOW_SKILL_DRIFT',
+              `${file.path} differs from what DEVAI last installed; restore or remove it, then re-run the bind`,
+            );
+          }
+          return digest === sha256Text(file.content) || recorded === digest;
         }) &&
       readdirSync(location, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile() || entry.isSymbolicLink())
