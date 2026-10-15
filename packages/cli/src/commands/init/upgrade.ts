@@ -78,6 +78,12 @@ import {
 } from './bind-adapters.js';
 import { DEFAULT_REPO_ROOT, emit } from './shared.js';
 import {
+  planWorkflowSkillsBind,
+  WORKFLOW_SKILLS_RECEIPT,
+  writeWorkflowSkillsPlan,
+  type WorkflowSkillsBindPlan,
+} from './bind-workflow-skills.js';
+import {
   UPGRADE_LOCK,
   UpgradeLockHeld,
   UpgradeLockStale,
@@ -205,6 +211,8 @@ interface PreparedUpgrade {
   readonly githubActions?: GithubActionsAdapterPlan;
   readonly postMerge?: ReturnType<typeof buildHooksInstallPlan>;
   readonly ci: boolean;
+  /** The workflow-skills refresh, planned only when the target holds that binding receipt. */
+  readonly workflowSkills?: WorkflowSkillsBindPlan;
 }
 
 /** A precondition that stops the upgrade before any plan is computed or byte written. */
@@ -642,6 +650,24 @@ export function prepareAdopterUpgrade(
     }
   }
 
+  // workflow skills: refreshed at the installed version only where they were bound
+  let workflowSkills: WorkflowSkillsBindPlan | undefined;
+  if (existsSync(join(targetRoot, WORKFLOW_SKILLS_RECEIPT))) {
+    try {
+      workflowSkills = planWorkflowSkillsBind(targetRoot, installed);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new UpgradePrecondition(
+        'INIT_UPGRADE_WORKFLOW_SKILLS_REFUSED',
+        message,
+        'Resolve the named workflow-skills refusal, then rerun init upgrade; devai init bind --workflow-skills --target . --as-role architect shows the plan.',
+      );
+    }
+    for (const entry of workflowSkills.changed) {
+      changed.push({ ...entry, segment: 'workflow-skills' });
+    }
+  }
+
   // stamps the upgrade reports but does not refresh: rebinding tracking is its own decision
   const tracking = readJsonObject(join(targetRoot, TRACKING_CONFIG));
   const trackingStamp = stampAt(tracking, ['binding', 'package_version']);
@@ -817,6 +843,7 @@ export function prepareAdopterUpgrade(
     ...(githubActions !== undefined && { githubActions }),
     ...(postMerge !== undefined && { postMerge }),
     ci,
+    ...(workflowSkills !== undefined && { workflowSkills }),
   };
 }
 
@@ -831,10 +858,17 @@ function applyAdopterUpgrade(targetRoot: string, prepared: PreparedUpgrade) {
   // journal) and the post-merge hook, issuer and key outside it.
   const hookTargets =
     prepared.postMerge === undefined ? [] : preflightHooksInstallPlan(prepared.postMerge);
-  const targets = [...new Set([...bindJournalTargets(targetRoot), ...hookTargets])];
-  const observed = [...new Set([...BIND_JOURNAL_PATHS.map(absolute), ...hookTargets])].filter(
-    (path) => path !== absolute(UPGRADE_RECEIPT),
+  // The workflow-skills files sit outside the closed journal set: the in-process rollback
+  // covers them, and a crash leaves at worst current-version skills the next upgrade rewrites.
+  const workflowTargets = (prepared.workflowSkills?.changed ?? []).map((entry) =>
+    absolute(entry.path),
   );
+  const targets = [
+    ...new Set([...bindJournalTargets(targetRoot), ...hookTargets, ...workflowTargets]),
+  ];
+  const observed = [
+    ...new Set([...BIND_JOURNAL_PATHS.map(absolute), ...hookTargets, ...workflowTargets]),
+  ].filter((path) => path !== absolute(UPGRADE_RECEIPT));
   const digestOf = (path: string): string | null =>
     existsSync(path) ? sha256(readFileSync(path)) : null;
   const before = new Map(observed.map((path) => [path, digestOf(path)]));
@@ -892,6 +926,9 @@ function landAdopterUpgrade(
     if (readTextIfPresent(ciPlan.path) !== ciPlan.content) {
       executeCiScaffoldPlan(ciPlan, { force: true });
     }
+  }
+  if (prepared.workflowSkills !== undefined) {
+    writeWorkflowSkillsPlan(targetRoot, prepared.workflowSkills);
   }
   const checks = [
     checkPolicyMaterializationCurrent(targetRoot),

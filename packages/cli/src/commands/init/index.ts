@@ -10,6 +10,7 @@ import {
   bindSubprocessEffects,
 } from './bind-package.js';
 import { bindAdopterPolicy, bindHostAdapter, bindTrackingAdapter } from './bind-adapters.js';
+import { bindWorkflowSkills } from './bind-workflow-skills.js';
 export { initApplyArchitect, initApplyHarness, initApplyOwner } from './apply.js';
 
 export { initPlan } from './plan.js';
@@ -53,6 +54,10 @@ export const initBind = defineCommand({
         '--tracking-repository <owner/name>',
         'Exact remote repository the tracking binding authorizes',
       )
+      .option(
+        '--workflow-skills',
+        'Bind the packaged workflow skills for Claude Code and Codex and their diagnostic PreToolUse hooks.',
+      )
       .option('--write', 'Materialize the selected binding.')
       .option('--human', 'Human-readable output')
       .action((options: InitBindOptions) => {
@@ -65,6 +70,7 @@ export const initBind = defineCommand({
           options.adopterPolicy !== undefined,
           options.hostAdapter !== undefined,
           options.trackingAdapter !== undefined,
+          options.workflowSkills === true,
         ].filter(Boolean).length;
         if (modes > 1) {
           process.stderr.write('devai init bind: binding selectors are mutually exclusive\n');
@@ -81,6 +87,10 @@ export const initBind = defineCommand({
         }
         if (options.trackingAdapter !== undefined) {
           bindTrackingAdapter({ ...options, trackingAdapter: options.trackingAdapter });
+          return;
+        }
+        if (options.workflowSkills === true) {
+          bindWorkflowSkills(options);
           return;
         }
         if (options.hostAdapter !== undefined) {

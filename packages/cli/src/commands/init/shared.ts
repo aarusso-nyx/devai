@@ -35,6 +35,7 @@ export interface InitBindOptions {
   readonly hostAdapter?: string;
   readonly trackingAdapter?: string;
   readonly trackingRepository?: string;
+  readonly workflowSkills?: boolean;
   readonly tier?: string;
   readonly write?: boolean;
   readonly human?: boolean;

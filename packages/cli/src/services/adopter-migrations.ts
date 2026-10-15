@@ -13,7 +13,8 @@ export type UpgradeSegment =
   | 'adopter-policy'
   | 'authority'
   | 'host-adapters'
-  | 'harness-ci';
+  | 'harness-ci'
+  | 'workflow-skills';
 
 export type MigrationKind =
   | 'rebind'
