@@ -34,17 +34,70 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+const FLAG_FIELDS: Readonly<Record<keyof HarnessFlags, readonly string[]>> = Object.freeze({
+  completion_continuation: [
+    'max_continuations_per_task',
+    'trigger',
+    'checklist',
+    'stop_on',
+    'authority',
+  ],
+  progress_updates: [
+    'thinking_display',
+    'beta',
+    'applies_to',
+    'silent_stretch_steps',
+    'max_reminders_per_task',
+    'reminder_scope',
+  ],
+});
+
+/**
+ * The harness section when it carries every field `campaign-execution-policy.schema.json`
+ * requires, each flag with a boolean default and each campaign entry naming flags only by
+ * boolean; otherwise undefined.
+ */
+function wellFormedHarness(policy: unknown): Record<string, unknown> | undefined {
+  const harness = record(record(policy)?.['harness']);
+  if (harness === undefined) return undefined;
+  if (
+    !['status', 'decision', 'flags', 'campaigns', 'campaign_override'].every(
+      (key) => key in harness,
+    )
+  )
+    return undefined;
+  const flags = record(harness['flags']);
+  const campaigns = record(harness['campaigns']);
+  if (flags === undefined || campaigns === undefined) return undefined;
+  for (const [name, fields] of Object.entries(FLAG_FIELDS)) {
+    const flag = record(flags[name]);
+    if (typeof flag?.['default'] !== 'boolean' || !fields.every((field) => field in flag))
+      return undefined;
+  }
+  for (const entry of Object.values(campaigns)) {
+    const overrides = record(entry);
+    if (
+      overrides === undefined ||
+      !Object.entries(overrides).every(
+        ([name, value]) => name in FLAG_FIELDS && typeof value === 'boolean',
+      )
+    )
+      return undefined;
+  }
+  return harness;
+}
+
 /**
  * The harness flags in force for a campaign: each flag's policy default, overridden by
  * the campaign's own entry under `harness.campaigns`. A policy without a harness section,
- * or a malformed one, leaves every flag off.
+ * or a malformed one, leaves every flag off; no override applies to a malformed section.
  */
 export function harnessFlags(policy: unknown, campaignId?: string): HarnessFlags {
-  const harness = record(record(policy)?.['harness']);
-  const flags = record(harness?.['flags']);
-  if (flags === undefined) return HARNESS_FLAGS_OFF;
+  const harness = wellFormedHarness(policy);
+  if (harness === undefined) return HARNESS_FLAGS_OFF;
+  const flags = record(harness['flags']) ?? {};
   const campaign =
-    campaignId === undefined ? undefined : record(record(harness?.['campaigns'])?.[campaignId]);
+    campaignId === undefined ? undefined : record(record(harness['campaigns'])?.[campaignId]);
   const resolve = (name: keyof HarnessFlags): boolean => {
     const override = campaign?.[name];
     if (typeof override === 'boolean') return override;
