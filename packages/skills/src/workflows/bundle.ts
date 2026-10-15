@@ -277,7 +277,7 @@ export function claudeSkillMarkdown(skill: LoadedWorkflowSkill): string {
   return `---\n${skill.coreFrontMatter}\n${skill.overlayText}---\n${skill.body}`;
 }
 
-export function sha256Text(text: string): string {
+function sha256Text(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
