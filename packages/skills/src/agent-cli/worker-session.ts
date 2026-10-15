@@ -10,6 +10,7 @@ import {
   decideContinuation,
   observeWorkerTurn,
   silentStretchReminderDue,
+  withTimeSignal,
   type ContinuationStop,
   type HarnessFlags,
 } from '../model-bridge/worker-harness.js';
@@ -52,7 +53,8 @@ export interface WorkerSession {
  * (ADR-MDL-0010 decision 1). A segment that ends with a text-only `end_turn` while the
  * task still has open checklist items continues: the next segment receives the previous
  * prompt, the worker's reply and the open items, appended and never edited. At most
- * three continuations run, within the attempt's one wall-clock budget; a refusal, a
+ * three continuations run, within the attempt's one wall-clock budget, each message
+ * ending with the `elapsed Ns / budget Ms` time signal (decision 4); a refusal, a
  * permission denial or a stated blocker ends the session. A continuation carries the
  * same invocation, worktree and sandbox: it creates no authority and is not a retry.
  */
@@ -115,7 +117,14 @@ export async function runWorkerSession(options: WorkerSessionOptions): Promise<W
       ...(remind
         ? [{ role: 'system' as const, content: SILENT_STRETCH_REMINDER, scope: 'turn' as const }]
         : []),
-      { role: 'user', content: continuationMessage(decision.open_items) },
+      {
+        role: 'user',
+        content: withTimeSignal(
+          continuationMessage(decision.open_items),
+          now() - started,
+          options.timeoutMs,
+        ),
+      },
     );
     assertAppendOnly(history, next);
     history = next;

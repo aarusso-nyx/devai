@@ -326,6 +326,21 @@ function attemptPlans(
   return plans;
 }
 
+/**
+ * The wall clock of one attempt: the Owner activation's `attempt_wall_clock_minutes`,
+ * narrowed by the task's own `timeout_ms`. It is the budget of the worker's time signal
+ * (ADR-MDL-0010 decision 4) as well as the enforced timeout.
+ */
+export function attemptWallClockMs(
+  activation: Pick<ExperimentalActivation, 'budgets'>,
+  request: { readonly timeout_ms?: number },
+): number {
+  return Math.min(
+    activation.budgets.attempt_wall_clock_minutes * 60_000,
+    request.timeout_ms ?? Number.POSITIVE_INFINITY,
+  );
+}
+
 /** A stable code for an unexpected failure: the error message when it is one, else a generic code. */
 export function errorCode(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -511,10 +526,7 @@ export async function dispatchExperimentalTask(
     return { ok: false, code: 'TASK_PROMPT_COMPOSITION_DRIFT' };
   }
   const { repoRoot, roundId } = context;
-  const wallClockMs = Math.min(
-    context.activation.budgets.attempt_wall_clock_minutes * 60_000,
-    request.timeout_ms ?? Number.POSITIVE_INFINITY,
-  );
+  const wallClockMs = attemptWallClockMs(context.activation, request);
   const plans = attemptPlans(
     request,
     context.activation,

@@ -295,6 +295,20 @@ export function decideContinuation(input: {
   return { continue: true, open_items: [...input.open_items] };
 }
 
+/**
+ * `elapsed Ns / budget Ms`, both in whole seconds (decision 4). The budget is the attempt
+ * wall clock round dispatch enforces from the Owner activation's budgets; no new store.
+ */
+export function timeSignalLine(elapsedMs: number, budgetMs: number): string {
+  const seconds = (ms: number) => String(Math.max(0, Math.floor(ms / 1000)));
+  return `elapsed ${seconds(elapsedMs)}s / budget ${seconds(budgetMs)}s`;
+}
+
+/** A tool result or continuation message with the time signal as its last line. */
+export function withTimeSignal(text: string, elapsedMs: number, budgetMs: number): string {
+  return `${text}\n${timeSignalLine(elapsedMs, budgetMs)}`;
+}
+
 /** The user message that continues a task with its open checklist items. */
 export function continuationMessage(openItems: readonly string[]): string {
   return [
