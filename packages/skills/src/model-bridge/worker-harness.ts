@@ -18,7 +18,12 @@ export const HARNESS_FLAGS_OFF: HarnessFlags = Object.freeze({
 /** Limits mirrored from `campaign-execution.json` `harness.flags`; a contract test pins them. */
 export const HARNESS_LIMITS = Object.freeze({
   max_continuations_per_task: 3,
+  silent_stretch_steps: 5,
+  max_reminders_per_task: 2,
 });
+
+/** The beta that turns on `thinking.display: "updates"` (progress-update thinking blocks). */
+export const THINKING_DISPLAY_UPDATES_BETA = 'thinking-display-updates-2026-08-18';
 
 /** A worker states a blocker with a line that starts with this marker. */
 export const BLOCKER_MARKER = 'BLOCKED:';
@@ -51,6 +56,45 @@ export function harnessFlags(policy: unknown, campaignId?: string): HarnessFlags
   });
 }
 
+/** One `model_features` entry of `model-runtime-registry.json`. */
+export interface ModelFeatures {
+  readonly model: string;
+  readonly thinking_display_updates: boolean;
+  readonly refusal_fallback?: string;
+}
+
+/** The features the registry declares for an exact model id of one runtime, if any. */
+export function modelFeatures(
+  registry: unknown,
+  runtimeId: string,
+  model: string,
+): ModelFeatures | undefined {
+  const runtimes = record(registry)?.['runtimes'];
+  if (!Array.isArray(runtimes)) return undefined;
+  const runtime = runtimes.map(record).find((entry) => entry?.['id'] === runtimeId);
+  const features = runtime?.['model_features'];
+  if (!Array.isArray(features)) return undefined;
+  const entry = features.map(record).find((item) => item?.['model'] === model);
+  if (entry === undefined) return undefined;
+  const fallback = entry['refusal_fallback'];
+  return {
+    model,
+    thinking_display_updates: entry['thinking_display_updates'] === true,
+    ...(typeof fallback === 'string' && fallback.length > 0 && { refusal_fallback: fallback }),
+  };
+}
+
+/**
+ * Whether a provider-API call asks for `thinking.display: "updates"`: the progress_updates
+ * flag is on and the registry marks the model as supporting it (decision 2).
+ */
+export function wantsThinkingUpdates(
+  flags: HarnessFlags,
+  features: ModelFeatures | undefined,
+): boolean {
+  return flags.progress_updates && features?.thinking_display_updates === true;
+}
+
 /** What one segment of a worker's host-CLI stream shows at its end. */
 export interface WorkerTurnObservation {
   /** `end_turn`, `tool_use`, `max_tokens`, `refusal`, ...; null when no terminal event. */
@@ -61,6 +105,10 @@ export interface WorkerTurnObservation {
   readonly refusal_category: string | null;
   /** The host denied a permission: the work needs a protected approval. */
   readonly permission_denied: boolean;
+  /** Non-empty progress-update thinking (Claude) or reasoning summaries (Codex), in order. */
+  readonly progress_updates: readonly string[];
+  /** The longest run of consecutive steps that requested tools and said nothing. */
+  readonly max_tool_only_streak: number;
 }
 
 function streamEvents(stdout: string): Record<string, unknown>[] {
@@ -83,6 +131,16 @@ interface Step {
   tools: boolean;
 }
 
+function streak(steps: readonly Step[]): number {
+  let longest = 0;
+  let current = 0;
+  for (const step of steps) {
+    current = step.tools && step.text.trim().length === 0 ? current + 1 : 0;
+    longest = Math.max(longest, current);
+  }
+  return longest;
+}
+
 function category(value: unknown): string | null {
   const details = record(value);
   return typeof details?.['category'] === 'string' ? details['category'] : null;
@@ -91,6 +149,7 @@ function category(value: unknown): string | null {
 function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnObservation {
   // One model message may arrive as several stream events sharing its id.
   const steps: Step[] = [];
+  const progress: string[] = [];
   let refusal: string | null = null;
   for (const event of events) {
     if (event['type'] !== 'assistant') continue;
@@ -108,6 +167,12 @@ function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnOb
         step.text += block['text'];
       if (block?.['type'] === 'tool_use' || block?.['type'] === 'server_tool_use')
         step.tools = true;
+      if (
+        block?.['type'] === 'thinking' &&
+        typeof block['thinking'] === 'string' &&
+        block['thinking'].trim().length > 0
+      )
+        progress.push(block['thinking']);
     }
     refusal = category(message?.['stop_details']) ?? refusal;
   }
@@ -120,15 +185,22 @@ function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnOb
     final_text: typeof result?.['result'] === 'string' ? result['result'] : (last?.text ?? null),
     refusal_category: category(result?.['stop_details']) ?? refusal,
     permission_denied: Array.isArray(denials) && denials.length > 0,
+    progress_updates: progress,
+    max_tool_only_streak: streak(steps),
   };
 }
 
 function observeCodex(events: readonly Record<string, unknown>[]): WorkerTurnObservation {
   const steps: Step[] = [];
+  const progress: string[] = [];
   for (const event of events) {
     if (event['type'] !== 'item.completed') continue;
     const item = record(event['item']);
-    if (item?.['type'] === 'reasoning') continue;
+    if (item?.['type'] === 'reasoning') {
+      if (typeof item['text'] === 'string' && item['text'].trim().length > 0)
+        progress.push(item['text']);
+      continue;
+    }
     const message = item?.['type'] === 'agent_message';
     steps.push({
       text: message && typeof item['text'] === 'string' ? item['text'] : '',
@@ -147,6 +219,8 @@ function observeCodex(events: readonly Record<string, unknown>[]): WorkerTurnObs
     final_text: last !== undefined && !last.tools ? last.text : null,
     refusal_category: null,
     permission_denied: false,
+    progress_updates: progress,
+    max_tool_only_streak: streak(steps),
   };
 }
 
@@ -230,4 +304,21 @@ export function continuationMessage(openItems: readonly string[]): string {
     `If you cannot continue, reply with a line starting \`${BLOCKER_MARKER}\` and the reason.`,
     'This message grants no new authority.',
   ].join('\n');
+}
+
+/** The turn-scoped reminder after a silent stretch of tool-only steps. */
+export const SILENT_STRETCH_REMINDER =
+  'You have run several tool calls without a word of progress. Say briefly what you have done and what comes next, then continue.';
+
+/** Whether a silent-stretch reminder is due (decision 2): at most two per task. */
+export function silentStretchReminderDue(
+  enabled: boolean,
+  observation: WorkerTurnObservation,
+  remindersIssued: number,
+): boolean {
+  return (
+    enabled &&
+    observation.max_tool_only_streak >= HARNESS_LIMITS.silent_stretch_steps &&
+    remindersIssued < HARNESS_LIMITS.max_reminders_per_task
+  );
 }

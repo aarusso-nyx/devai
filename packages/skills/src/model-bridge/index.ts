@@ -15,6 +15,7 @@ import { providerReplySchema, replyProjectionIdentity } from '@devai-nyx/schemas
 import { agentCliEnvironment } from '../agent-cli/index.js';
 import type { ReplySchemaName, StructuredReply } from './extract.js';
 import { startHistory } from './history.js';
+import { THINKING_DISPLAY_UPDATES_BETA } from './worker-harness.js';
 
 export * from './extract.js';
 export * from './history.js';
@@ -48,6 +49,12 @@ export interface ModelBridgeCallOptions {
   readonly temperature?: number;
   readonly response_format_json?: boolean;
   readonly response_schema?: ReplySchemaName;
+  /**
+   * Claude API only (ADR-MDL-0010 decision 2): ask for progress-update thinking blocks with
+   * the display-updates beta. Set it from `wantsThinkingUpdates`; sampling is then left at
+   * the model default, which thinking requires.
+   */
+  readonly thinking_display?: 'updates';
 }
 
 type FinishReason = 'stop' | 'length' | 'tool_use' | 'error';
@@ -84,6 +91,8 @@ interface BridgeResponse extends StructuredReply {
     readonly cost_usd: number;
   };
   readonly finish_reason: FinishReason;
+  /** Non-empty progress-update thinking blocks, when `thinking_display` asked for them. */
+  readonly progress_updates?: readonly string[];
   readonly latency_ms: number;
   readonly json?: unknown;
   /** Only inventories actually present in the host transcript are reported. */
@@ -851,11 +860,19 @@ export function createModelBridge(options: ModelBridgeOptions) {
         // ADR-MDL-0010: the system prompt and the (empty) tool list are fixed when the
         // history starts; the request is derived from it and never edited afterwards.
         const history = startHistory(messages.system, [], messages.user);
+        const updates = call?.thinking_display === 'updates';
         const response = await new Anthropic({ apiKey }).messages.create(
           {
             model: options.model,
             max_tokens: call?.max_output_tokens ?? 4096,
-            temperature: call?.temperature ?? 0,
+            ...(updates
+              ? {
+                  // The installed SDK types predate display "updates"; the wire shape is current.
+                  thinking: { type: 'adaptive', display: 'updates' } as unknown as {
+                    type: 'adaptive';
+                  },
+                }
+              : { temperature: call?.temperature ?? 0 }),
             system: history.system,
             messages: history.messages.map((message) => ({
               role: 'user' as const,
@@ -866,11 +883,19 @@ export function createModelBridge(options: ModelBridgeOptions) {
               ? {}
               : { output_config: { format: { type: 'json_schema' as const, schema } } }),
           },
-          { timeout: call?.timeout_ms ?? options.timeout_ms ?? 120_000 },
+          {
+            timeout: call?.timeout_ms ?? options.timeout_ms ?? 120_000,
+            ...(updates && { headers: { 'anthropic-beta': THINKING_DISPLAY_UPDATES_BETA } }),
+          },
         );
         const text = response.content
           .map((part) => (part.type === 'text' ? part.text : ''))
           .join('');
+        const progress = updates
+          ? response.content.flatMap((part) =>
+              part.type === 'thinking' && part.thinking.trim().length > 0 ? [part.thinking] : [],
+            )
+          : [];
         return {
           text,
           family: options.provider,
@@ -881,6 +906,7 @@ export function createModelBridge(options: ModelBridgeOptions) {
             cost_usd: 0,
           },
           finish_reason: apiFinish(options.provider, response),
+          ...(progress.length > 0 && { progress_updates: progress }),
           latency_ms: Math.round(performance.now() - started),
           ...(parsedJson(text, wantsJson) === undefined ? {} : { json: parsedJson(text, true) }),
         };

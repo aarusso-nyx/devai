@@ -5,9 +5,11 @@ import {
   startHistory,
 } from '../model-bridge/history.js';
 import {
+  SILENT_STRETCH_REMINDER,
   continuationMessage,
   decideContinuation,
   observeWorkerTurn,
+  silentStretchReminderDue,
   type ContinuationStop,
   type HarnessFlags,
 } from '../model-bridge/worker-harness.js';
@@ -23,6 +25,11 @@ export interface WorkerSessionOptions extends Omit<AgentCliAttemptOptions, 'prom
    * record and the worktree diff). Called only when continuation is on.
    */
   readonly openItems: () => readonly string[];
+  /**
+   * The task log for progress-update blocks: called once per segment that reported any,
+   * when the progress_updates flag is on.
+   */
+  readonly onProgress?: (updates: readonly string[], segment: number) => void;
   /** Called with each segment's pid before it is awaited. */
   readonly onSpawned?: (pid: number, segment: number) => void;
   /** Runs one segment; tests substitute a fake provider. */
@@ -35,6 +42,8 @@ export interface WorkerSession {
   /** The prompt each segment received; each is a prefix extension of the one before. */
   readonly prompts: readonly string[];
   readonly continuations: number;
+  /** Silent-stretch reminders sent; at most two. */
+  readonly reminders: number;
   readonly stop: ContinuationStop | 'segment-failed';
 }
 
@@ -52,6 +61,7 @@ export async function runWorkerSession(options: WorkerSessionOptions): Promise<W
     flags,
     openItems,
     onSpawned,
+    onProgress,
     runSegment,
     now: clock,
     prompt: first,
@@ -65,6 +75,7 @@ export async function runWorkerSession(options: WorkerSessionOptions): Promise<W
   const segments: AgentCliAttempt[] = [];
   const prompts: string[] = [];
   let continuations = 0;
+  let reminders = 0;
   for (;;) {
     const prompt = renderHistoryPrompt(history);
     prompts.push(prompt);
@@ -80,10 +91,13 @@ export async function runWorkerSession(options: WorkerSessionOptions): Promise<W
       segments,
       prompts,
       continuations,
+      reminders,
       stop,
     });
     if (!segment.ok) return done('segment-failed');
     const observation = observeWorkerTurn(attempt.invocation.runtime, segment.process.stdout);
+    if (flags.progress_updates && observation.progress_updates.length > 0)
+      onProgress?.(observation.progress_updates, index);
     const decision = decideContinuation({
       enabled: flags.completion_continuation,
       observation,
@@ -92,13 +106,20 @@ export async function runWorkerSession(options: WorkerSessionOptions): Promise<W
       remaining_ms: remaining(),
     });
     if (!decision.continue) return done(decision.reason);
+    // A session-less host CLI can only be reminded when the next segment starts; the
+    // reminder is turn-scoped and stays in the history, never deleted (decision 3).
+    const remind = silentStretchReminderDue(flags.progress_updates, observation, reminders);
     const next = appendHistory(
       history,
       { role: 'assistant', content: observation.final_text ?? '' },
+      ...(remind
+        ? [{ role: 'system' as const, content: SILENT_STRETCH_REMINDER, scope: 'turn' as const }]
+        : []),
       { role: 'user', content: continuationMessage(decision.open_items) },
     );
     assertAppendOnly(history, next);
     history = next;
     continuations += 1;
+    if (remind) reminders += 1;
   }
 }
