@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { senseDeclaredHarnessInvariantAlignment } from './declared-invariant-producers.js';
 import {
   senseBuild,
@@ -53,6 +55,7 @@ import {
   archiveImmutability,
   createModelBridge,
   decisionCitationResolution,
+  modelFeatures,
   decisionRecordIntegrity,
   normalizeCoverage,
   roundRecordIntegrity,
@@ -79,6 +82,25 @@ import {
   GATE_SCOPED_PRODUCERS,
 } from './adapter-readers.js';
 export type { SenseAdapterRequest, SenseSensorAdapter } from './adapter-readers.js';
+
+/**
+ * The fallback model-runtime-registry.json registers for a Claude API model (ADR-MDL-0010
+ * decision 6); none when the registry is absent or names none.
+ */
+function claudeRefusalFallback(
+  repoRoot: string,
+  provider: string | undefined,
+  model: string,
+): string | undefined {
+  const path = join(repoRoot, 'law/policy/model-runtime-registry.json');
+  if (provider !== 'claude' || !existsSync(path)) return undefined;
+  try {
+    return modelFeatures(JSON.parse(readFileSync(path, 'utf8')), 'anthropic-api', model)
+      ?.refusal_fallback;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The declared CI population of a harness sensor (ADR-SCR-0010), forwarded from
@@ -208,6 +230,10 @@ const ADAPTERS: Readonly<Record<SensorKind, SenseSensorAdapter>> = Object.freeze
       createModelBridge({
         provider: provider as 'claude' | 'codex' | 'claude-cli' | 'codex-cli',
         model,
+        ...optional(
+          'refusal_fallback_model',
+          claudeRefusalFallback(request.repoRoot, provider, model),
+        ),
       }),
     );
   },

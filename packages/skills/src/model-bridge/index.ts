@@ -15,7 +15,7 @@ import { providerReplySchema, replyProjectionIdentity } from '@devai-nyx/schemas
 import { agentCliEnvironment } from '../agent-cli/index.js';
 import type { ReplySchemaName, StructuredReply } from './extract.js';
 import { startHistory } from './history.js';
-import { THINKING_DISPLAY_UPDATES_BETA } from './worker-harness.js';
+import { THINKING_DISPLAY_UPDATES_BETA, refusalRoute } from './worker-harness.js';
 
 export * from './extract.js';
 export * from './history.js';
@@ -38,6 +38,11 @@ export interface ModelBridgeOptions {
   readonly provider: ModelProvider;
   readonly model: string;
   readonly timeout_ms?: number;
+  /**
+   * Claude API only (ADR-MDL-0010 decision 6): the model a refusal is rerouted to once,
+   * from `model-runtime-registry.json` `model_features` (`modelFeatures`).
+   */
+  readonly refusal_fallback_model?: string;
 }
 
 /** Per-call request options. `response_schema` names the consumer's reply contract. */
@@ -91,6 +96,12 @@ interface BridgeResponse extends StructuredReply {
     readonly cost_usd: number;
   };
   readonly finish_reason: FinishReason;
+  /** A refused call: its category, and the fallback that answered instead, if any. */
+  readonly refusal?: {
+    readonly category: string | null;
+    readonly refused_model: string;
+    readonly routed_to: string | null;
+  };
   /** Non-empty progress-update thinking blocks, when `thinking_display` asked for them. */
   readonly progress_updates?: readonly string[];
   readonly latency_ms: number;
@@ -858,36 +869,64 @@ export function createModelBridge(options: ModelBridgeOptions) {
           () => import('@anthropic-ai/sdk'),
         );
         // ADR-MDL-0010: the system prompt and the (empty) tool list are fixed when the
-        // history starts; the request is derived from it and never edited afterwards.
+        // history starts; every request is derived from it and never edits it.
         const history = startHistory(messages.system, [], messages.user);
-        const updates = call?.thinking_display === 'updates';
-        const response = await new Anthropic({ apiKey }).messages.create(
-          {
-            model: options.model,
-            max_tokens: call?.max_output_tokens ?? 4096,
-            ...(updates
-              ? {
-                  // The installed SDK types predate display "updates"; the wire shape is current.
-                  thinking: { type: 'adaptive', display: 'updates' } as unknown as {
-                    type: 'adaptive';
-                  },
-                }
-              : { temperature: call?.temperature ?? 0 }),
-            system: history.system,
-            messages: history.messages.map((message) => ({
-              role: 'user' as const,
-              content: message.content,
-            })),
-            tools: [],
-            ...(schema === undefined
-              ? {}
-              : { output_config: { format: { type: 'json_schema' as const, schema } } }),
-          },
-          {
-            timeout: call?.timeout_ms ?? options.timeout_ms ?? 120_000,
-            ...(updates && { headers: { 'anthropic-beta': THINKING_DISPLAY_UPDATES_BETA } }),
-          },
-        );
+        const client = new Anthropic({ apiKey });
+        const send = (model: string, primary: boolean) => {
+          // Display updates belong to the requested model; a fallback runs without them and,
+          // like every current model, at default sampling.
+          const updates = primary && call?.thinking_display === 'updates';
+          return client.messages.create(
+            {
+              model,
+              max_tokens: call?.max_output_tokens ?? 4096,
+              ...(updates
+                ? {
+                    // The installed SDK types predate display "updates"; the wire shape is current.
+                    thinking: { type: 'adaptive', display: 'updates' } as unknown as {
+                      type: 'adaptive';
+                    },
+                  }
+                : primary
+                  ? { temperature: call?.temperature ?? 0 }
+                  : {}),
+              system: history.system,
+              messages: history.messages.map((message) => ({
+                role: 'user' as const,
+                content: message.content,
+              })),
+              tools: [],
+              ...(schema === undefined
+                ? {}
+                : { output_config: { format: { type: 'json_schema' as const, schema } } }),
+            },
+            {
+              timeout: call?.timeout_ms ?? options.timeout_ms ?? 120_000,
+              ...(updates && { headers: { 'anthropic-beta': THINKING_DISPLAY_UPDATES_BETA } }),
+            },
+          );
+        };
+        let response = await send(options.model, true);
+        let model = options.model;
+        let spent = { input: 0, output: 0 };
+        let refusal: BridgeResponse['refusal'];
+        if (response.stop_reason === 'refusal') {
+          // Decision 6: one reroute to the registered fallback; reasoning_extraction and an
+          // unregistered model are reported, never retried.
+          const category = response.stop_details?.category ?? null;
+          const route = refusalRoute(category, options.refusal_fallback_model, options.model);
+          refusal = {
+            category,
+            refused_model: options.model,
+            routed_to: route.kind === 'fallback' ? route.model : null,
+          };
+          if (route.kind === 'fallback') {
+            spent = { input: response.usage.input_tokens, output: response.usage.output_tokens };
+            response = await send(route.model, false);
+            model = route.model;
+          }
+        }
+        const updates = model === options.model && call?.thinking_display === 'updates';
         const text = response.content
           .map((part) => (part.type === 'text' ? part.text : ''))
           .join('');
@@ -899,14 +938,15 @@ export function createModelBridge(options: ModelBridgeOptions) {
         return {
           text,
           family: options.provider,
-          model: options.model,
+          model,
           usage: {
-            input_tokens: response.usage.input_tokens,
-            output_tokens: response.usage.output_tokens,
+            input_tokens: spent.input + response.usage.input_tokens,
+            output_tokens: spent.output + response.usage.output_tokens,
             cost_usd: 0,
           },
           finish_reason: apiFinish(options.provider, response),
           ...(progress.length > 0 && { progress_updates: progress }),
+          ...(refusal !== undefined && { refusal }),
           latency_ms: Math.round(performance.now() - started),
           ...(parsedJson(text, wantsJson) === undefined ? {} : { json: parsedJson(text, true) }),
         };

@@ -95,6 +95,36 @@ export function wantsThinkingUpdates(
   return flags.progress_updates && features?.thinking_display_updates === true;
 }
 
+/** The one refusal category that is reported, never rerouted to another model. */
+export const UNROUTED_REFUSAL_CATEGORY = 'reasoning_extraction';
+
+/** Where a refused call goes: the registered fallback once, or a report. */
+export type RefusalRoute =
+  | { readonly kind: 'fallback'; readonly model: string; readonly category: string | null }
+  | {
+      readonly kind: 'report';
+      readonly category: string | null;
+      readonly reason: 'reasoning-extraction' | 'no-registered-fallback';
+    };
+
+/**
+ * Route a refusal (decision 6): `reasoning_extraction` is reported, not retried; any
+ * other category goes once to the fallback the registry names for the refused model.
+ */
+export function refusalRoute(
+  category: string | null,
+  fallback: string | undefined,
+  refusedModel: string,
+): RefusalRoute {
+  if (category === UNROUTED_REFUSAL_CATEGORY) {
+    return { kind: 'report', category, reason: 'reasoning-extraction' };
+  }
+  if (fallback === undefined || fallback === refusedModel) {
+    return { kind: 'report', category, reason: 'no-registered-fallback' };
+  }
+  return { kind: 'fallback', model: fallback, category };
+}
+
 /** What one segment of a worker's host-CLI stream shows at its end. */
 export interface WorkerTurnObservation {
   /** `end_turn`, `tool_use`, `max_tokens`, `refusal`, ...; null when no terminal event. */
