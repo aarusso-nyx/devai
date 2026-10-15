@@ -10,3 +10,4 @@ export * from './prompt-composer/index.js';
 export * from './prompt-firewall/index.js';
 export * from './operations/index.js';
 export * from './recipes/index.js';
+export * from './workflows/index.js';
