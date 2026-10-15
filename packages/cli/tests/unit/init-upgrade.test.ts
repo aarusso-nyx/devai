@@ -27,6 +27,8 @@ import {
   releaseBindJournal,
 } from '../../src/commands/init/bind-adapters.js';
 import { UPGRADE_LOCK } from '../../src/commands/init/upgrade-lock.js';
+import { prepareAdopterUpgrade } from '../../src/commands/init/upgrade.js';
+import { WORKFLOW_SKILLS_RECEIPT } from '../../src/commands/init/bind-workflow-skills.js';
 import { postMergeAdapterFiles } from '../../src/services/hooks-install/index.js';
 import { resolveCliVersion } from '../../src/version.js';
 
@@ -935,6 +937,7 @@ describe('ADR-SCR-0015/0017: init upgrade from 2.3.2 through 2.6.2', () => {
       '2.6.0',
       '2.6.1',
       '2.6.2',
+      '2.7.0',
     ]);
     expect(plan['changed_files']).toEqual(
       expect.arrayContaining([
@@ -982,6 +985,7 @@ describe('ADR-SCR-0015/0017: init upgrade from 2.3.2 through 2.6.2', () => {
         'MIG-2.6.0-selected-post-merge-hook',
         'MIG-2.6.1-runtime-repair-identity-refresh',
         'MIG-2.6.2-runtime-repair-identity-refresh',
+        'MIG-2.7.0-workflow-skills',
       ],
       postchecks: [
         { name: 'policy-materialization-current', ok: true },
@@ -995,4 +999,55 @@ describe('ADR-SCR-0015/0017: init upgrade from 2.3.2 through 2.6.2', () => {
     expect((value(again)['plan'] as JsonObject)['status']).toBe('no-op');
     expect(snapshot(repo)).toEqual(settled);
   }, 180_000);
+});
+
+describe('ADR-GOV-0027: init upgrade refreshes bound workflow skills in their own segment', () => {
+  const bindWorkflowSkillsReceipt = (repo: string) =>
+    put(repo, WORKFLOW_SKILLS_RECEIPT, {
+      schemaVersion: '1.0.0',
+      id: 'workflow-skills-binding',
+      files: {},
+    });
+
+  it('plans no workflow-skills segment for a repository that never bound them', async () => {
+    const repo = await stynxAt160(true);
+    const { plan } = prepareAdopterUpgrade(repo, '2.7.0', false);
+    expect(plan.segments).toContainEqual({ segment: 'workflow-skills', run: false });
+    expect(plan.changed_files.some((entry) => entry.segment === 'workflow-skills')).toBe(false);
+  }, 120_000);
+
+  it('plans every skill, hook and receipt file at the installed version where they were bound', async () => {
+    const repo = await stynxAt160(true);
+    bindWorkflowSkillsReceipt(repo);
+    const { plan } = prepareAdopterUpgrade(repo, '2.7.0', false);
+    expect(plan.segments).toContainEqual({ segment: 'workflow-skills', run: true });
+    const paths = plan.changed_files
+      .filter((entry) => entry.segment === 'workflow-skills')
+      .map((entry) => entry.path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        '.claude/skills/devai-campaign/SKILL.md',
+        '.agents/skills/devai-campaign/SKILL.md',
+        '.agents/skills/devai-campaign/agents/openai.yaml',
+        '.devai/hooks/devai-pre-tool-use.mjs',
+        '.claude/settings.json',
+        '.codex/hooks.json',
+        WORKFLOW_SKILLS_RECEIPT,
+      ]),
+    );
+    expect(paths).toHaveLength(16);
+  }, 120_000);
+
+  it('refuses before any write when the bound workflow skills cannot be refreshed', async () => {
+    const repo = await stynxAt160(true);
+    bindWorkflowSkillsReceipt(repo);
+    put(repo, '.codex/skills/devai-campaign/SKILL.md', '---\nname: devai-campaign\n---\n');
+    const before = snapshot(repo);
+    const applied = await runCli(WRITE(repo));
+    expect(applied.exit).toBe(5);
+    expect((JSON.parse(applied.stderr) as { error: JsonObject }).error).toMatchObject({
+      code: 'INIT_UPGRADE_WORKFLOW_SKILLS_REFUSED',
+    });
+    expect(snapshot(repo)).toEqual(before);
+  }, 120_000);
 });
