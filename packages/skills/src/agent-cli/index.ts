@@ -203,6 +203,39 @@ export function agentCliSandboxArgv(sandbox: AgentCliSandbox, worktree: string):
 }
 
 /**
+ * Host subagent ceilings for every attempt, mirrored from `experimental-execution.json`
+ * `subagent_caps` (ADR-MDL-0010 decision 5); a contract test pins the mirror. They bound
+ * what a host could spawn and never grant delegation: that authority stays in the task
+ * packet, and a dispatched worker may not delegate.
+ */
+export const AGENT_SUBAGENT_CAPS = Object.freeze({
+  max_spawn_depth: 1,
+  max_concurrent_subagents: 2,
+});
+
+/** The claude-cli subagent ceilings, as the environment Claude Code reads them from. */
+export function agentCliSubagentEnvironment(runtime: AgentCliRuntime): Record<string, string> {
+  return runtime === 'claude-cli'
+    ? {
+        CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: String(AGENT_SUBAGENT_CAPS.max_spawn_depth),
+        CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(AGENT_SUBAGENT_CAPS.max_concurrent_subagents),
+      }
+    : {};
+}
+
+/** The codex-cli subagent ceilings, as `--config` overrides of its `agents` table. */
+export function agentCliSubagentConfig(runtime: AgentCliRuntime): string[] {
+  return runtime === 'codex-cli'
+    ? [
+        '--config',
+        `agents.max_depth=${String(AGENT_SUBAGENT_CAPS.max_spawn_depth)}`,
+        '--config',
+        `agents.max_threads=${String(AGENT_SUBAGENT_CAPS.max_concurrent_subagents)}`,
+      ]
+    : [];
+}
+
+/**
  * The exact argv for one non-interactive, session-less attempt. The prompt is
  * written to stdin, never placed on the command line. The attempt worktree is the
  * working directory and, through the provider's own sandbox, the only place the
@@ -256,6 +289,7 @@ export function agentCliInvocation(options: AgentCliInvocationOptions): AgentCli
       options.model,
       '--config',
       `model_reasoning_effort="${options.effort}"`,
+      ...agentCliSubagentConfig('codex-cli'),
       '-',
     ],
     sandbox,
@@ -552,7 +586,12 @@ export async function runAgentCliAttempt(
     maxOutputBytes: options.maxOutputBytes ?? DEFAULT_OUTPUT_BYTES,
     input: options.prompt,
     // Always explicit: the guarded spawn would otherwise hand over the whole host environment.
-    env: { ...agentCliEnvironment(runtime), ...options.env },
+    // The subagent ceilings come last, so no caller variable can lift them.
+    env: {
+      ...agentCliEnvironment(runtime),
+      ...options.env,
+      ...agentCliSubagentEnvironment(runtime),
+    },
   });
   if (child.pid !== undefined && options.onSpawned !== undefined) {
     try {
