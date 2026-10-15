@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** ADR-MDL-0010 on the provider-API path of the model bridge (IA-004). */
@@ -8,7 +10,7 @@ vi.mock('../../node_modules/@anthropic-ai/sdk/index.mjs', () => ({
   },
 }));
 
-const { createModelBridge, THINKING_DISPLAY_UPDATES_BETA } =
+const { createModelBridge, THINKING_DISPLAY_UPDATES_BETA, modelFeatures, refusalRoute } =
   await import('../../src/model-bridge/index.js');
 
 const messages = { system: 'judge the evidence', user: 'evidence' };
@@ -70,5 +72,123 @@ describe('thinking display updates on the Claude API', () => {
     expect(request['messages']).toEqual([{ role: 'user', content: 'evidence' }]);
     expect(request['tools']).toEqual([]);
     expect(response).not.toHaveProperty('progress_updates');
+  });
+});
+
+/** ADR-MDL-0010 decision 6 (IA-007). */
+describe('refusal routing on the Claude API', () => {
+  const original = process.env.ANTHROPIC_API_KEY;
+  beforeEach(() => {
+    process.env.ANTHROPIC_API_KEY = 'fixture-not-a-credential';
+    anthropicCreate.mockReset();
+  });
+  afterEach(() => {
+    if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = original;
+  });
+
+  const refused = (category: string | null) => ({
+    content: [],
+    usage: { input_tokens: 5, output_tokens: 0 },
+    stop_reason: 'refusal',
+    stop_details: { type: 'refusal', category, explanation: null },
+  });
+  const answered = {
+    content: [{ type: 'text', text: 'verdict' }],
+    usage: { input_tokens: 5, output_tokens: 2 },
+    stop_reason: 'end_turn',
+  };
+
+  it('reroutes a non-extraction refusal once to the registered fallback', async () => {
+    anthropicCreate.mockResolvedValueOnce(refused('cyber')).mockResolvedValueOnce(answered);
+    const bridge = createModelBridge({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      refusal_fallback_model: 'claude-opus-4-8',
+    });
+    const response = await bridge.complete(messages, {}, { thinking_display: 'updates' });
+    expect(anthropicCreate).toHaveBeenCalledTimes(2);
+    const [first, second] = anthropicCreate.mock.calls.map(
+      (call) => call as [Record<string, unknown>, Record<string, unknown>],
+    );
+    expect(first?.[0]['model']).toBe('claude-opus-5-5');
+    expect(second?.[0]['model']).toBe('claude-opus-4-8');
+    // Same append-only history; no display updates or sampling carried to the fallback.
+    expect(second?.[0]['system']).toBe(first?.[0]['system']);
+    expect(second?.[0]['messages']).toEqual(first?.[0]['messages']);
+    expect(second?.[0]).not.toHaveProperty('thinking');
+    expect(second?.[0]).not.toHaveProperty('temperature');
+    expect(second?.[1]).not.toHaveProperty('headers');
+    expect(response).toMatchObject({
+      text: 'verdict',
+      model: 'claude-opus-4-8',
+      finish_reason: 'stop',
+      refusal: {
+        category: 'cyber',
+        refused_model: 'claude-opus-5-5',
+        routed_to: 'claude-opus-4-8',
+      },
+      usage: { input_tokens: 10, output_tokens: 2 },
+    });
+  });
+
+  it.each([
+    ['a reasoning_extraction refusal', 'reasoning_extraction', 'claude-opus-4-8'],
+    ['a model with no registered fallback', 'cyber', undefined],
+  ])('reports %s without retrying', async (_name, category, fallback) => {
+    anthropicCreate.mockResolvedValue(refused(category));
+    const bridge = createModelBridge({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      ...(fallback !== undefined && { refusal_fallback_model: fallback }),
+    });
+    const response = await bridge.complete(messages, {});
+    expect(anthropicCreate).toHaveBeenCalledTimes(1);
+    expect(response.finish_reason).toBe('error');
+    expect(response.model).toBe('claude-opus-5-5');
+    expect(response.refusal).toEqual({
+      category,
+      refused_model: 'claude-opus-5-5',
+      routed_to: null,
+    });
+  });
+
+  it('never reroutes twice: a refusing fallback ends as an error', async () => {
+    anthropicCreate.mockResolvedValue(refused('bio'));
+    const bridge = createModelBridge({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      refusal_fallback_model: 'claude-opus-4-8',
+    });
+    const response = await bridge.complete(messages, {});
+    expect(anthropicCreate).toHaveBeenCalledTimes(2);
+    expect(response.finish_reason).toBe('error');
+  });
+
+  it('takes the fallback from model-runtime-registry.json and routes by category', () => {
+    const registry = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL('../../../../law/policy/model-runtime-registry.json', import.meta.url),
+        ),
+        'utf8',
+      ),
+    ) as unknown;
+    const fallback = modelFeatures(registry, 'anthropic-api', 'claude-opus-5-5')?.refusal_fallback;
+    expect(fallback).toBe('claude-opus-4-8');
+    expect(refusalRoute('cyber', fallback, 'claude-opus-5-5')).toEqual({
+      kind: 'fallback',
+      model: 'claude-opus-4-8',
+      category: 'cyber',
+    });
+    expect(refusalRoute(null, fallback, 'claude-opus-5-5').kind).toBe('fallback');
+    expect(refusalRoute('reasoning_extraction', fallback, 'claude-opus-5-5')).toMatchObject({
+      kind: 'report',
+      reason: 'reasoning-extraction',
+    });
+    expect(refusalRoute('cyber', 'claude-opus-5-5', 'claude-opus-5-5')).toMatchObject({
+      kind: 'report',
+      reason: 'no-registered-fallback',
+    });
   });
 });
