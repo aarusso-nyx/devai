@@ -10,8 +10,19 @@ vi.mock('../../node_modules/@anthropic-ai/sdk/index.mjs', () => ({
   },
 }));
 
-const { createModelBridge, THINKING_DISPLAY_UPDATES_BETA, modelFeatures, refusalRoute } =
-  await import('../../src/model-bridge/index.js');
+const {
+  claudeApiHarnessOptions,
+  createModelBridge,
+  THINKING_DISPLAY_UPDATES_BETA,
+  modelFeatures,
+  refusalRoute,
+} = await import('../../src/model-bridge/index.js');
+
+function lawPolicy(name: string): unknown {
+  return JSON.parse(
+    readFileSync(fileURLToPath(new URL(`../../../../law/policy/${name}`, import.meta.url)), 'utf8'),
+  ) as unknown;
+}
 
 const messages = { system: 'judge the evidence', user: 'evidence' };
 
@@ -190,5 +201,72 @@ describe('refusal routing on the Claude API', () => {
       kind: 'report',
       reason: 'no-registered-fallback',
     });
+  });
+});
+
+/** ADR-MDL-0010 decision 2 from policy: the campaign flag reaches the API request. */
+describe('campaign progress_updates flag on the Claude API', () => {
+  const original = process.env.ANTHROPIC_API_KEY;
+  const registry = lawPolicy('model-runtime-registry.json');
+  const policy = lawPolicy('campaign-execution.json') as {
+    harness: { campaigns: Record<string, unknown> };
+  };
+  const turned = structuredClone(policy);
+  turned.harness.campaigns['CMP-0042'] = { progress_updates: true };
+  beforeEach(() => {
+    process.env.ANTHROPIC_API_KEY = 'fixture-not-a-credential';
+    anthropicCreate.mockReset();
+    anthropicCreate.mockResolvedValue({
+      content: [
+        { type: 'thinking', thinking: 'Checked the rubric.' },
+        { type: 'text', text: 'verdict' },
+      ],
+      usage: { input_tokens: 1, output_tokens: 1 },
+      stop_reason: 'end_turn',
+    });
+  });
+  afterEach(() => {
+    if (original === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = original;
+  });
+
+  async function request(options: object) {
+    const bridge = createModelBridge({ provider: 'claude', model: 'claude-opus-5-5', ...options });
+    const response = await bridge.complete(messages, {});
+    const [body, requestOptions] = anthropicCreate.mock.calls[0] as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    return { body, requestOptions, response };
+  }
+
+  it('sends display updates with the beta header when the campaign turns the flag on', async () => {
+    const options = claudeApiHarnessOptions(turned, registry, 'claude-opus-5-5', 'CMP-0042');
+    expect(options).toEqual({
+      thinking_display: 'updates',
+      refusal_fallback_model: 'claude-opus-4-8',
+    });
+    const { body, requestOptions, response } = await request(options);
+    expect(body['thinking']).toEqual({ type: 'adaptive', display: 'updates' });
+    expect(body).not.toHaveProperty('temperature');
+    expect(requestOptions['headers']).toEqual({ 'anthropic-beta': THINKING_DISPLAY_UPDATES_BETA });
+    expect(response.progress_updates).toEqual(['Checked the rubric.']);
+  });
+
+  it('changes nothing with the flag off, for another campaign, or a model without the feature', async () => {
+    for (const options of [
+      claudeApiHarnessOptions(policy, registry, 'claude-opus-5-5', 'CMP-0042'),
+      claudeApiHarnessOptions(turned, registry, 'claude-opus-5-5', 'CMP-0043'),
+      claudeApiHarnessOptions(turned, registry, 'claude-opus-5-5'),
+    ]) {
+      expect(options).toEqual({ refusal_fallback_model: 'claude-opus-4-8' });
+      anthropicCreate.mockClear();
+      const { body, requestOptions, response } = await request(options);
+      expect(body).not.toHaveProperty('thinking');
+      expect(body['temperature']).toBe(0);
+      expect(requestOptions).not.toHaveProperty('headers');
+      expect(response).not.toHaveProperty('progress_updates');
+    }
+    expect(claudeApiHarnessOptions(turned, registry, 'claude-opus-4-8', 'CMP-0042')).toEqual({});
   });
 });

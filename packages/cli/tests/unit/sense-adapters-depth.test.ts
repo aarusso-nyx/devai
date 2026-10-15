@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -733,6 +733,56 @@ describe('sense adapter deterministic boundaries', () => {
         `SENSE_INPUT_REQUIRED:${missing}`,
       );
     }
+  });
+
+  it('asks a Claude API judge for display updates only when its campaign turns them on', async () => {
+    const root = repository();
+    const policy = JSON.parse(
+      readFileSync(
+        new URL('../../../../law/policy/campaign-execution.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { harness: { campaigns: Record<string, unknown> } };
+    policy.harness.campaigns['CMP-0042'] = { progress_updates: true };
+    put(root, 'law/policy/campaign-execution.json', policy);
+    put(
+      root,
+      'law/policy/model-runtime-registry.json',
+      JSON.parse(
+        readFileSync(
+          new URL('../../../../law/policy/model-runtime-registry.json', import.meta.url),
+          'utf8',
+        ),
+      ),
+    );
+    runtime.createModelBridge.mockReturnValue({ id: 'bridge' });
+    sensors.senseJudge.mockReturnValue({ id: 'judge-reading' });
+    const judge = (inputs: Record<string, unknown>) =>
+      sensorAdapter('llm_judge')({
+        repoRoot: root,
+        inputs: { model: 'claude-opus-5-5', aspect: 'a', rubric: 'r', evidence: 'e', ...inputs },
+      });
+
+    await judge({ family: 'claude', campaign: 'CMP-0042' });
+    expect(runtime.createModelBridge).toHaveBeenLastCalledWith({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      thinking_display: 'updates',
+      refusal_fallback_model: 'claude-opus-4-8',
+    });
+    for (const inputs of [{ family: 'claude' }, { family: 'claude', campaign: 'CMP-0043' }]) {
+      await judge(inputs);
+      expect(runtime.createModelBridge).toHaveBeenLastCalledWith({
+        provider: 'claude',
+        model: 'claude-opus-5-5',
+        refusal_fallback_model: 'claude-opus-4-8',
+      });
+    }
+    await judge({ family: 'claude-cli', campaign: 'CMP-0042' });
+    expect(runtime.createModelBridge).toHaveBeenLastCalledWith({
+      provider: 'claude-cli',
+      model: 'claude-opus-5-5',
+    });
   });
 
   it('reads UNKNOWN for action-effect inference in a clean adopter (#254)', async () => {
