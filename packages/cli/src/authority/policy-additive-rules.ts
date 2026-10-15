@@ -187,6 +187,31 @@ export function buildAdditiveAuthorityRules(input: {
       }),
     ),
     ...[
+      '.agents',
+      '.agents/skills',
+      '.agents/skills/**',
+      '.claude',
+      '.claude/skills',
+      '.claude/skills/**',
+      '.claude/settings.json',
+      '.codex',
+      '.codex/hooks.json',
+      '.devai/hooks',
+      '.devai/hooks/**',
+      '.devai/config/workflow-skills-binding.json',
+    ].map((path, index) =>
+      rule({
+        id: `adopter-binding-init-workflow-skills-${String(index + 1)}`,
+        origin: 'additive-extension',
+        precedence: 500,
+        actionIds: ['init bind', 'init upgrade'],
+        selector: fsSelector(repositoryId, path),
+        subjects: [machineSubject('binding')],
+        rationale:
+          'Derived binding authority for the workflow skill adapters, their diagnostic PreToolUse hooks and the binding receipt (ADR-GOV-0027).',
+      }),
+    ),
+    ...[
       '.git/hooks',
       '.git/hooks/**',
       '.git/devai',
