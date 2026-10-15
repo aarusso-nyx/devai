@@ -43,6 +43,11 @@ export interface ModelBridgeOptions {
    * from `model-runtime-registry.json` `model_features` (`modelFeatures`).
    */
   readonly refusal_fallback_model?: string;
+  /**
+   * Claude API only (ADR-MDL-0010 decision 2): the display every call of this bridge asks
+   * for, as a call's own `thinking_display` does; set from `claudeApiHarnessOptions`.
+   */
+  readonly thinking_display?: 'updates';
 }
 
 /** Per-call request options. `response_schema` names the consumer's reply contract. */
@@ -872,10 +877,11 @@ export function createModelBridge(options: ModelBridgeOptions) {
         // history starts; every request is derived from it and never edits it.
         const history = startHistory(messages.system, [], messages.user);
         const client = new Anthropic({ apiKey });
+        const display = call?.thinking_display ?? options.thinking_display;
         const send = (model: string, primary: boolean) => {
           // Display updates belong to the requested model; a fallback runs without them and,
           // like every current model, at default sampling.
-          const updates = primary && call?.thinking_display === 'updates';
+          const updates = primary && display === 'updates';
           return client.messages.create(
             {
               model,
@@ -926,7 +932,7 @@ export function createModelBridge(options: ModelBridgeOptions) {
             model = route.model;
           }
         }
-        const updates = model === options.model && call?.thinking_display === 'updates';
+        const updates = model === options.model && display === 'updates';
         const text = response.content
           .map((part) => (part.type === 'text' ? part.text : ''))
           .join('');

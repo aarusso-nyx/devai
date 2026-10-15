@@ -148,6 +148,34 @@ export function wantsThinkingUpdates(
   return flags.progress_updates && features?.thinking_display_updates === true;
 }
 
+/** The ADR-MDL-0010 options of a Claude API model bridge (`ModelBridgeOptions`). */
+export interface ClaudeApiHarnessOptions {
+  readonly thinking_display?: 'updates';
+  readonly refusal_fallback_model?: string;
+}
+
+/**
+ * The bridge options a Claude API call takes from policy: display updates when the
+ * campaign's progress_updates flag is on and the registry marks the model (decision 2),
+ * and the registered refusal fallback (decision 6). With no campaign, the policy defaults.
+ */
+export function claudeApiHarnessOptions(
+  policy: unknown,
+  registry: unknown,
+  model: string,
+  campaignId?: string,
+): ClaudeApiHarnessOptions {
+  const features = modelFeatures(registry, 'anthropic-api', model);
+  return {
+    ...(wantsThinkingUpdates(harnessFlags(policy, campaignId), features) && {
+      thinking_display: 'updates' as const,
+    }),
+    ...(features?.refusal_fallback !== undefined && {
+      refusal_fallback_model: features.refusal_fallback,
+    }),
+  };
+}
+
 /** The one refusal category that is reported, never rerouted to another model. */
 export const UNROUTED_REFUSAL_CATEGORY = 'reasoning_extraction';
 

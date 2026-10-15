@@ -53,9 +53,10 @@ import {
 } from '@devai-nyx/sensors';
 import {
   archiveImmutability,
+  claudeApiHarnessOptions,
   createModelBridge,
   decisionCitationResolution,
-  modelFeatures,
+  type ClaudeApiHarnessOptions,
   decisionRecordIntegrity,
   normalizeCoverage,
   roundRecordIntegrity,
@@ -83,23 +84,35 @@ import {
 } from './adapter-readers.js';
 export type { SenseAdapterRequest, SenseSensorAdapter } from './adapter-readers.js';
 
-/**
- * The fallback model-runtime-registry.json registers for a Claude API model (ADR-MDL-0010
- * decision 6); none when the registry is absent or names none.
- */
-function claudeRefusalFallback(
-  repoRoot: string,
-  provider: string | undefined,
-  model: string,
-): string | undefined {
-  const path = join(repoRoot, 'law/policy/model-runtime-registry.json');
-  if (provider !== 'claude' || !existsSync(path)) return undefined;
+function policyJson(repoRoot: string, path: string): unknown {
+  const file = join(repoRoot, path);
+  if (!existsSync(file)) return undefined;
   try {
-    return modelFeatures(JSON.parse(readFileSync(path, 'utf8')), 'anthropic-api', model)
-      ?.refusal_fallback;
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The ADR-MDL-0010 options of a Claude API judge: display updates when the `campaign`
+ * input names a campaign whose progress_updates flag is on (campaign-execution.json) and
+ * the registry marks the model; the registered refusal fallback. Absent or unreadable
+ * policy leaves both off.
+ */
+function claudeApiHarness(
+  repoRoot: string,
+  provider: string | undefined,
+  model: string,
+  campaignId: string | undefined,
+): ClaudeApiHarnessOptions {
+  if (provider !== 'claude') return {};
+  return claudeApiHarnessOptions(
+    policyJson(repoRoot, 'law/policy/campaign-execution.json'),
+    policyJson(repoRoot, 'law/policy/model-runtime-registry.json'),
+    model,
+    campaignId,
+  );
 }
 
 /**
@@ -230,10 +243,7 @@ const ADAPTERS: Readonly<Record<SensorKind, SenseSensorAdapter>> = Object.freeze
       createModelBridge({
         provider: provider as 'claude' | 'codex' | 'claude-cli' | 'codex-cli',
         model,
-        ...optional(
-          'refusal_fallback_model',
-          claudeRefusalFallback(request.repoRoot, provider, model),
-        ),
+        ...claudeApiHarness(request.repoRoot, provider, model, stringInput(request, 'campaign')),
       }),
     );
   },
