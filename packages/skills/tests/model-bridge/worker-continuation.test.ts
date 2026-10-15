@@ -117,6 +117,32 @@ describe('harness flags', () => {
     expect(harnessFlags({}, 'CMP-0042')).toEqual(HARNESS_FLAGS_OFF);
     expect(harnessFlags({ harness: { flags: 'on' } })).toEqual(HARNESS_FLAGS_OFF);
   });
+
+  it('apply no campaign override to a harness section missing its required fields', () => {
+    const malformed = {
+      harness: { flags: {}, campaigns: { 'CMP-0042': { completion_continuation: true } } },
+    };
+    expect(harnessFlags(malformed, 'CMP-0042')).toEqual(HARNESS_FLAGS_OFF);
+    const turned = structuredClone(policy) as unknown as {
+      harness: {
+        flags: Record<string, Record<string, unknown>>;
+        campaigns: Record<string, unknown>;
+      };
+    };
+    turned.harness.campaigns['CMP-0042'] = { completion_continuation: true };
+    const missingFlagField = structuredClone(turned);
+    delete missingFlagField.harness.flags['progress_updates']?.['beta'];
+    expect(harnessFlags(missingFlagField, 'CMP-0042')).toEqual(HARNESS_FLAGS_OFF);
+    const stringDefault = structuredClone(turned);
+    stringDefault.harness.flags['progress_updates'] = {
+      ...stringDefault.harness.flags['progress_updates'],
+      default: 'true',
+    };
+    expect(harnessFlags(stringDefault, 'CMP-0042')).toEqual(HARNESS_FLAGS_OFF);
+    const unknownOverride = structuredClone(turned);
+    unknownOverride.harness.campaigns['CMP-0042'] = { completion_continuation: true, x: true };
+    expect(harnessFlags(unknownOverride, 'CMP-0042')).toEqual(HARNESS_FLAGS_OFF);
+  });
 });
 
 describe('turn observation and checklist', () => {
