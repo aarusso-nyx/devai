@@ -100,7 +100,7 @@ function snapshot(root: string): Record<string, string> {
         const path = join(entry.parentPath, entry.name);
         return [path.slice(root.length + 1), readFileSync(path, 'utf8')];
       })
-      .sort(([a], [b]) => (a < b ? -1 : 1)),
+      .sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
   );
 }
 
