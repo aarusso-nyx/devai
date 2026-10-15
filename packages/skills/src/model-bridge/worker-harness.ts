@@ -218,7 +218,7 @@ export interface WorkerTurnObservation {
   readonly permission_denied: boolean;
   /** Non-empty progress-update thinking (Claude) or reasoning summaries (Codex), in order. */
   readonly progress_updates: readonly string[];
-  /** The longest run of consecutive steps that requested tools and said nothing. */
+  /** The longest run of consecutive steps that requested tools, said nothing and reported no progress. */
   readonly max_tool_only_streak: number;
 }
 
@@ -240,13 +240,15 @@ interface Step {
   id?: unknown;
   text: string;
   tools: boolean;
+  /** The step carried a non-empty progress update; such a step is not silent. */
+  progress: boolean;
 }
 
 function streak(steps: readonly Step[]): number {
   let longest = 0;
   let current = 0;
   for (const step of steps) {
-    current = step.tools && step.text.trim().length === 0 ? current + 1 : 0;
+    current = step.tools && !step.progress && step.text.trim().length === 0 ? current + 1 : 0;
     longest = Math.max(longest, current);
   }
   return longest;
@@ -269,7 +271,7 @@ function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnOb
     const id = message?.['id'];
     let step = steps.at(-1);
     if (step === undefined || id === undefined || step.id !== id) {
-      step = { id, text: '', tools: false };
+      step = { id, text: '', tools: false, progress: false };
       steps.push(step);
     }
     for (const raw of content) {
@@ -282,8 +284,10 @@ function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnOb
         block?.['type'] === 'thinking' &&
         typeof block['thinking'] === 'string' &&
         block['thinking'].trim().length > 0
-      )
+      ) {
         progress.push(block['thinking']);
+        step.progress = true;
+      }
     }
     refusal = category(message?.['stop_details']) ?? refusal;
   }
@@ -304,19 +308,25 @@ function observeClaude(events: readonly Record<string, unknown>[]): WorkerTurnOb
 function observeCodex(events: readonly Record<string, unknown>[]): WorkerTurnObservation {
   const steps: Step[] = [];
   const progress: string[] = [];
+  // A reasoning summary is its own item; it counts as progress for the step it precedes.
+  let reported = false;
   for (const event of events) {
     if (event['type'] !== 'item.completed') continue;
     const item = record(event['item']);
     if (item?.['type'] === 'reasoning') {
-      if (typeof item['text'] === 'string' && item['text'].trim().length > 0)
+      if (typeof item['text'] === 'string' && item['text'].trim().length > 0) {
         progress.push(item['text']);
+        reported = true;
+      }
       continue;
     }
     const message = item?.['type'] === 'agent_message';
     steps.push({
       text: message && typeof item['text'] === 'string' ? item['text'] : '',
       tools: !message,
+      progress: reported,
     });
+    reported = false;
   }
   const failed = events.some(
     (event) => event['type'] === 'turn.failed' || event['type'] === 'error',
