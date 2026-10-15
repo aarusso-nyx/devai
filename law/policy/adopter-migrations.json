@@ -11,7 +11,8 @@
     "adopter-policy",
     "authority",
     "host-adapters",
-    "harness-ci"
+    "harness-ci",
+    "workflow-skills"
   ],
   "releases": [
     {
@@ -420,6 +421,28 @@
           "decision_records": ["ADR-SCR-0017"],
           "segments": ["authority", "subprocess-effects"],
           "files": [".devai/config/authority-policy.json", ".devai/config/subprocess-effects.json"]
+        }
+      ]
+    },
+    {
+      "version": "2.7.0",
+      "status": "unreleased",
+      "changes": [
+        {
+          "id": "MIG-2.7.0-workflow-skills",
+          "kind": "opt-in-capability",
+          "summary": "init bind --workflow-skills installs the packaged workflow skills (devai-campaign, devai-backlog-harvest, devai-resource-control, devai-review-control) for Claude Code under .claude/skills and for Codex under .agents/skills, generates the diagnostic PreToolUse hook script under .devai/hooks, merges its Bash and Edit|Write entries into .claude/settings.json and .codex/hooks.json without removing any existing key or hook, and records .devai/config/workflow-skills-binding.json. It refuses on a same-name skill in another discovery location, an invocation-policy mismatch, host syntax in a shared body, a malformed openai.yaml, or a workflow schema the bound version does not support. The hooks only diagnose; operations still enforce. A repository that never runs the bind sees no change; one that did is refreshed by init upgrade in the workflow-skills segment. The authority policy is rematerialized so init bind and init upgrade may write these paths.",
+          "decision_records": ["ADR-GOV-0027"],
+          "segments": ["authority", "workflow-skills"],
+          "files": [
+            ".devai/config/authority-policy.json",
+            ".devai/config/workflow-skills-binding.json",
+            ".claude/skills",
+            ".agents/skills",
+            ".devai/hooks/devai-pre-tool-use.mjs",
+            ".claude/settings.json",
+            ".codex/hooks.json"
+          ]
         }
       ]
     }
