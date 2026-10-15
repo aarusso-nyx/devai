@@ -112,3 +112,29 @@ the attempt boundary. Inside a CLI attempt the host owns the conversation.
   decisions are library functions, tested against a fake provider.
 - Host-CLI attempts own their tool results, so the time signal and the turn-scoped
   reminder reach a CLI worker only at segment boundaries.
+
+## Alternatives Considered
+
+- **Infer completion from the worker's prose.** Rejected: a summary that sounds finished is
+  not evidence. Only the task record and the worktree diff decide what is open.
+- **Continue without a cap.** Rejected: a worker that cannot finish would spend the whole
+  attempt budget. Three continuations bound the cost and leave the Article 19 ladder as the
+  escalation path.
+- **Treat a continuation as a new attempt.** Rejected: it would spend a ladder rung and a new
+  worktree on work that is only unfinished, and `failure.automatic_retry` forbids
+  automatic retries.
+- **Take the subagent caps from the CMP-0006 execution discipline.** Rejected: those ceilings
+  expire with that campaign, and a host limit for every dispatched attempt is a standing
+  rule.
+- **Reroute refused dispatched attempts.** Rejected: experimental execution forbids
+  fallback. A refused attempt is evidence for the Owner, not something to route around.
+
+## Affected Rules
+
+As listed in the frontmatter.
+
+## Inspector Adversarial Acceptance
+
+The seven counterexamples in the frontmatter must fail against an implementation that omits
+the corresponding rule and pass against the candidate. They run against fixtures and a fake
+provider. No live provider call is part of this acceptance.

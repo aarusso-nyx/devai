@@ -234,7 +234,7 @@
     "digest_algorithm": "sha256",
     "canonical_form": "utf8-rfc8785-jcs-of-entries-array-in-utf8-path-order",
     "ordering": "utf8-bytes-ascending-by-path",
-    "catalog_digest_sha256": "1ab2a1f98598c116fc9d4585ce119bee91a596af1acd72677a7739101119cc98",
+    "catalog_digest_sha256": "46eea907fdcb2c025afab467cf642aa86b1bb35e6815102a18e8ea210843e417",
     "entries": [
       {
         "path": "ADR-014-release-verification-profiles.md",
@@ -296,7 +296,7 @@
       },
       {
         "path": "README.md",
-        "sha256": "bc969dfcc327b98fcf45aca6a7b69015466fce813ce5046272863ab00ea13f55",
+        "sha256": "828f3cf1cc16f4ac585a234945e7460d853b07063808c6feb2d179cd053b423b",
         "disposition": "non-record",
         "reason": "Generated decision catalogue rendered by renderDecisionIndex from the record frontmatter (ADR-GOV-0021). It is not a decision record and carries no identity; each regeneration re-pins this digest."
       }
