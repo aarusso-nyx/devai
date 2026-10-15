@@ -61,7 +61,22 @@
           "items": { "enum": ["coding-agent", "review-agent", "ops-agent"] }
         },
         "available": { "type": "boolean" },
-        "availability_basis": { "type": "string", "minLength": 1 }
+        "availability_basis": { "type": "string", "minLength": 1 },
+        "model_features": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Features of exact model ids this runtime serves (ADR-MDL-0010); never a model selection.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model"],
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "thinking_display_updates": { "type": "boolean" },
+              "refusal_fallback": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       },
       "allOf": [
         {

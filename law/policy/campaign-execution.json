@@ -4,7 +4,7 @@
   "id": "campaign-execution",
   "status": "accepted",
   "authority": "Architect",
-  "policy_version": "1.5.0",
+  "policy_version": "1.6.0",
   "plan_schema": "law/schemas/campaign.schema.json",
   "containment": {
     "levels": ["campaign", "round", "wave", "task"],
@@ -428,6 +428,31 @@
     "projection": "campaign status (ADR-GOV-0025): read-only; plan status beside runtime task status with named drift",
     "ratification": "round ratify (ADR-GOV-0025): an Owner or Architect decision on a task awaiting human review; accept moves it to pre_merge, reject escalates; merge stays a separate human act",
     "external_controllers": "retired (ADR-GOV-0025): no controller outside the registered actions materializes, dispatches, or records campaign state; historical controller records stay evidence"
+  },
+  "harness": {
+    "status": "proposed",
+    "decision": "ADR-MDL-0010",
+    "flags": {
+      "completion_continuation": {
+        "default": false,
+        "max_continuations_per_task": 3,
+        "trigger": "a segment ends with stop_reason end_turn and text only while the task record still has open checklist items",
+        "checklist": "intent_diff.planned_files of the task record that the attempt has not changed; never inferred from prose",
+        "stop_on": ["stated-blocker", "protected-approval", "refusal", "any-other-stop-reason"],
+        "authority": "a continuation carries the same task, role, worktree, sandbox and budget; it creates no authority and is not a retry"
+      },
+      "progress_updates": {
+        "default": false,
+        "thinking_display": "updates",
+        "beta": "thinking-display-updates-2026-08-18",
+        "applies_to": "models the runtime registry marks thinking_display_updates",
+        "silent_stretch_steps": 5,
+        "max_reminders_per_task": 2,
+        "reminder_scope": "turn"
+      }
+    },
+    "campaigns": {},
+    "campaign_override": "a campaign id under campaigns names the flags it turns on; a flag it does not name keeps its default"
   },
   "fail_closed": [
     "unknown-status",

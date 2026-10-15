@@ -148,6 +148,69 @@
         }
       }
     },
+    "subagent_caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Host subagent ceilings for dispatched attempts (ADR-MDL-0010); they never grant delegation.",
+      "required": [
+        "status",
+        "decision",
+        "max_spawn_depth",
+        "max_concurrent_subagents",
+        "claude-cli",
+        "codex-cli",
+        "delegation_authority"
+      ],
+      "properties": {
+        "status": {
+          "enum": ["proposed", "accepted"]
+        },
+        "decision": {
+          "const": "ADR-MDL-0010"
+        },
+        "max_spawn_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_concurrent_subagents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claude-cli": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH",
+            "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"
+          ],
+          "properties": {
+            "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": {
+              "enum": ["max_spawn_depth", "max_concurrent_subagents"]
+            },
+            "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": {
+              "enum": ["max_spawn_depth", "max_concurrent_subagents"]
+            }
+          }
+        },
+        "codex-cli": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["agents.max_depth", "agents.max_threads"],
+          "properties": {
+            "agents.max_depth": {
+              "enum": ["max_spawn_depth", "max_concurrent_subagents"]
+            },
+            "agents.max_threads": {
+              "enum": ["max_spawn_depth", "max_concurrent_subagents"]
+            }
+          }
+        },
+        "delegation_authority": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "containment": {
       "type": "object",
       "additionalProperties": false,

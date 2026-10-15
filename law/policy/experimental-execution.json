@@ -29,6 +29,21 @@
     "attempt_wall_clock_minutes": 60,
     "tokens_per_invocation": "declared-by-activation-no-default"
   },
+  "subagent_caps": {
+    "status": "proposed",
+    "decision": "ADR-MDL-0010",
+    "max_spawn_depth": 1,
+    "max_concurrent_subagents": 2,
+    "claude-cli": {
+      "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "max_spawn_depth",
+      "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "max_concurrent_subagents"
+    },
+    "codex-cli": {
+      "agents.max_depth": "max_spawn_depth",
+      "agents.max_threads": "max_concurrent_subagents"
+    },
+    "delegation_authority": "task-packet; the caps bound the host and never grant delegation"
+  },
   "containment": {
     "worktree": "per-task-from-round-base",
     "provider_sandbox": "provider-enforced-asserted-by-broker",
