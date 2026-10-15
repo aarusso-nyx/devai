@@ -101,11 +101,15 @@ interface BridgeResponse extends StructuredReply {
     readonly cost_usd: number;
   };
   readonly finish_reason: FinishReason;
-  /** A refused call: its category, and the fallback that answered instead, if any. */
+  /**
+   * A refused call: its category, and the fallback it was routed to, if any. A fallback
+   * that refused too is the terminal refusal, kept apart from the routing event.
+   */
   readonly refusal?: {
     readonly category: string | null;
     readonly refused_model: string;
     readonly routed_to: string | null;
+    readonly terminal?: { readonly category: string | null; readonly model: string };
   };
   /** Non-empty progress-update thinking blocks, when `thinking_display` asked for them. */
   readonly progress_updates?: readonly string[];
@@ -930,6 +934,11 @@ export function createModelBridge(options: ModelBridgeOptions) {
             spent = { input: response.usage.input_tokens, output: response.usage.output_tokens };
             response = await send(route.model, false);
             model = route.model;
+            if (response.stop_reason === 'refusal')
+              refusal = {
+                ...refusal,
+                terminal: { category: response.stop_details?.category ?? null, model },
+              };
           }
         }
         const updates = model === options.model && display === 'updates';
