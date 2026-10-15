@@ -222,6 +222,28 @@ describe('refusal routing on the Claude API', () => {
       kind: 'report',
       reason: 'no-registered-fallback',
     });
+    expect(refusalRoute('cyber', 'gpt-6-sol', 'claude-opus-5-5')).toEqual({
+      kind: 'report',
+      category: 'cyber',
+      reason: 'fallback-family-mismatch',
+    });
+  });
+
+  it('never sends a cross-family fallback through the Claude client', async () => {
+    anthropicCreate.mockResolvedValue(refused('cyber'));
+    const bridge = createModelBridge({
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      refusal_fallback_model: 'gpt-6-sol',
+    });
+    const response = await bridge.complete(messages, {});
+    expect(anthropicCreate).toHaveBeenCalledTimes(1);
+    expect(response.finish_reason).toBe('error');
+    expect(response.refusal).toEqual({
+      category: 'cyber',
+      refused_model: 'claude-opus-5-5',
+      routed_to: null,
+    });
   });
 });
 
