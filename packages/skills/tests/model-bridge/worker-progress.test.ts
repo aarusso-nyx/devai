@@ -9,6 +9,7 @@ import {
   THINKING_DISPLAY_UPDATES_BETA,
   modelFeatures,
   observeWorkerTurn,
+  silentStretchReminderDue,
   wantsThinkingUpdates,
 } from '../../src/model-bridge/worker-harness.js';
 
@@ -103,10 +104,23 @@ describe('progress-update policy', () => {
 });
 
 describe('progress observation', () => {
-  it('collects non-empty progress blocks and the longest tool-only run', () => {
+  it('collects non-empty progress blocks and the longest silent tool-only run', () => {
     const observation = observeWorkerTurn('claude-cli', claudeStream(6, ['first', '', 'third']));
     expect(observation.progress_updates).toEqual(['first', 'third']);
-    expect(observation.max_tool_only_streak).toBe(6);
+    // Steps 0 and 2 reported progress; steps 3 to 5 are the longest silent run.
+    expect(observation.max_tool_only_streak).toBe(3);
+    expect(observeWorkerTurn('claude-cli', claudeStream(6)).max_tool_only_streak).toBe(6);
+  });
+
+  it('owes no reminder when every tool step reports progress', () => {
+    const steps = ['one', 'two', 'three', 'four', 'five'];
+    const observation = observeWorkerTurn('claude-cli', claudeStream(5, steps));
+    expect(observation.progress_updates).toEqual(steps);
+    expect(observation.max_tool_only_streak).toBe(0);
+    expect(silentStretchReminderDue(true, observation, 0)).toBe(false);
+    expect(
+      silentStretchReminderDue(true, observeWorkerTurn('claude-cli', claudeStream(5)), 0),
+    ).toBe(true);
   });
 
   it('reads codex reasoning items as progress', () => {
@@ -120,8 +134,10 @@ describe('progress observation', () => {
       .join('\n');
     expect(observeWorkerTurn('codex-cli', stream)).toMatchObject({
       progress_updates: ['looking at the tests'],
-      max_tool_only_streak: 1,
+      max_tool_only_streak: 0,
     });
+    const silent = stream.replace(/^.*"reasoning".*\n/u, '');
+    expect(observeWorkerTurn('codex-cli', silent).max_tool_only_streak).toBe(1);
   });
 });
 
@@ -146,7 +162,8 @@ describe('runWorkerSession progress and reminders', () => {
   };
 
   it('logs progress per segment and sends at most two turn-scoped reminders', async () => {
-    const { calls, logged, session } = run(true, claudeStream(5, ['working']));
+    // Step 0 reports progress; steps 1 to 5 are a silent stretch of five.
+    const { calls, logged, session } = run(true, claudeStream(6, ['working']));
     const result = await session;
     expect(result).toMatchObject({ continuations: 3, reminders: 2, stop: 'cap-reached' });
     expect(logged).toEqual([
@@ -164,7 +181,7 @@ describe('runWorkerSession progress and reminders', () => {
   });
 
   it('sends no reminder below five tool-only steps, and nothing when the flag is off', async () => {
-    const short = await run(true, claudeStream(4, ['working'])).session;
+    const short = await run(true, claudeStream(5, ['working'])).session;
     expect(short.reminders).toBe(0);
     const off = run(false, claudeStream(9, ['working']));
     expect((await off.session).reminders).toBe(0);
