@@ -185,12 +185,20 @@ export type RefusalRoute =
   | {
       readonly kind: 'report';
       readonly category: string | null;
-      readonly reason: 'reasoning-extraction' | 'no-registered-fallback';
+      readonly reason:
+        'reasoning-extraction' | 'no-registered-fallback' | 'fallback-family-mismatch';
     };
+
+/** The family of an exact model id: its first `-` segment (`claude-opus-5-5` → `claude`). */
+function modelFamily(model: string): string {
+  return model.split('-', 1)[0] ?? model;
+}
 
 /**
  * Route a refusal (decision 6): `reasoning_extraction` is reported, not retried; any
  * other category goes once to the fallback the registry names for the refused model.
+ * A fallback of another family is reported, never sent through the refused model's
+ * provider client.
  */
 export function refusalRoute(
   category: string | null,
@@ -202,6 +210,9 @@ export function refusalRoute(
   }
   if (fallback === undefined || fallback === refusedModel) {
     return { kind: 'report', category, reason: 'no-registered-fallback' };
+  }
+  if (modelFamily(fallback) !== modelFamily(refusedModel)) {
+    return { kind: 'report', category, reason: 'fallback-family-mismatch' };
   }
   return { kind: 'fallback', model: fallback, category };
 }
