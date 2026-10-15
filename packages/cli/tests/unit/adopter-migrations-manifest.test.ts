@@ -50,6 +50,7 @@ describe('#264: the adopter migration manifest', () => {
       'authority',
       'host-adapters',
       'harness-ci',
+      'workflow-skills',
     ]);
     expect(manifest.releases.map((release) => release.version)).toEqual([
       '1.7.0',
@@ -65,6 +66,7 @@ describe('#264: the adopter migration manifest', () => {
       '2.6.0',
       '2.6.1',
       '2.6.2',
+      '2.7.0',
     ]);
     expect(manifest.releases.find((release) => release.version === '2.3.0')).toMatchObject({
       version: '2.3.0',
@@ -156,9 +158,11 @@ describe('#264: the adopter migration manifest', () => {
     expect(plannedReleases(manifest, '2.4.0', '2.5.0').map((release) => release.version)).toEqual([
       '2.5.0',
       '2.6.2',
+      '2.7.0',
     ]);
     expect(plannedReleases(manifest, '2.5.0', '2.5.0').map((release) => release.version)).toEqual([
       '2.6.2',
+      '2.7.0',
     ]);
   });
 
@@ -195,7 +199,7 @@ describe('#264: the adopter migration manifest', () => {
         files: ['.devai/config/authority-policy.json'],
       }),
     ]);
-    const latest = manifest.releases.at(-1);
+    const latest = manifest.releases.find((release) => release.version === '2.6.2');
     expect(latest).toMatchObject({ version: '2.6.2', status: 'unreleased' });
     expect(latest).not.toHaveProperty('date');
     expect(latest?.changes).toEqual([
@@ -207,9 +211,10 @@ describe('#264: the adopter migration manifest', () => {
         files: ['.devai/config/authority-policy.json', '.devai/config/subprocess-effects.json'],
       }),
     ]);
-    expect(plannedReleases(manifest, '2.6.0', '2.6.1')).toEqual([shipped, latest]);
-    expect(plannedReleases(manifest, '2.6.1', '2.6.1')).toEqual([latest]);
-    expect(plannedReleases(manifest, '2.6.2', '2.6.2')).toEqual([]);
+    const next = manifest.releases.at(-1);
+    expect(plannedReleases(manifest, '2.6.0', '2.6.1')).toEqual([shipped, latest, next]);
+    expect(plannedReleases(manifest, '2.6.1', '2.6.1')).toEqual([latest, next]);
+    expect(plannedReleases(manifest, '2.6.2', '2.6.2')).toEqual([next]);
   });
 
   it('has exactly one entry for every changelog release above the baseline that changed configuration', () => {
@@ -256,15 +261,15 @@ describe('#264: the adopter migration manifest', () => {
     // obligations are also planned above the installed/bound floor (#291).
     const planned = (from: string, installedVersion: string) =>
       plannedReleases(manifest, from, installedVersion).map((release) => release.version);
-    expect(planned('2.3.0', '2.3.0')).toEqual(['2.6.2']);
-    expect(planned('2.3.0', '2.3.1')).toEqual(['2.3.1', '2.6.2']);
-    expect(planned('2.3.1', '2.3.1')).toEqual(['2.6.2']);
-    expect(planned('2.3.0', '2.3.2')).toEqual(['2.3.1', '2.3.2', '2.6.2']);
-    expect(planned('2.3.1', '2.3.2')).toEqual(['2.3.2', '2.6.2']);
-    expect(planned('2.3.2', '2.3.2')).toEqual(['2.6.2']);
-    expect(planned('2.3.2', '2.4.0')).toEqual(['2.4.0', '2.6.2']);
-    expect(planned('2.3.1', '2.4.0')).toEqual(['2.3.2', '2.4.0', '2.6.2']);
-    expect(planned('2.4.0', '2.4.0')).toEqual(['2.6.2']);
+    expect(planned('2.3.0', '2.3.0')).toEqual(['2.6.2', '2.7.0']);
+    expect(planned('2.3.0', '2.3.1')).toEqual(['2.3.1', '2.6.2', '2.7.0']);
+    expect(planned('2.3.1', '2.3.1')).toEqual(['2.6.2', '2.7.0']);
+    expect(planned('2.3.0', '2.3.2')).toEqual(['2.3.1', '2.3.2', '2.6.2', '2.7.0']);
+    expect(planned('2.3.1', '2.3.2')).toEqual(['2.3.2', '2.6.2', '2.7.0']);
+    expect(planned('2.3.2', '2.3.2')).toEqual(['2.6.2', '2.7.0']);
+    expect(planned('2.3.2', '2.4.0')).toEqual(['2.4.0', '2.6.2', '2.7.0']);
+    expect(planned('2.3.1', '2.4.0')).toEqual(['2.3.2', '2.4.0', '2.6.2', '2.7.0']);
+    expect(planned('2.4.0', '2.4.0')).toEqual(['2.6.2', '2.7.0']);
     expect(releasesInRange(manifest, '1.6.0', '1.9.0').map((release) => release.version)).toEqual([
       '1.7.0',
       '1.8.0',
@@ -286,8 +291,8 @@ describe('#264: the adopter migration manifest', () => {
         return { ...rest, status: 'unreleased' };
       }),
     });
-    expect(versions('2.0.0', '2.0.0', unreleased)).toEqual(['2.1.0', '2.6.2']);
-    expect(versions('1.9.0', '2.0.0', unreleased)).toEqual(['2.0.0', '2.1.0', '2.6.2']);
+    expect(versions('2.0.0', '2.0.0', unreleased)).toEqual(['2.1.0', '2.6.2', '2.7.0']);
+    expect(versions('1.9.0', '2.0.0', unreleased)).toEqual(['2.0.0', '2.1.0', '2.6.2', '2.7.0']);
     expect(versions('1.6.0', '2.0.0', unreleased).slice(0, 4)).toEqual([
       '1.7.0',
       '1.8.0',
@@ -295,9 +300,9 @@ describe('#264: the adopter migration manifest', () => {
       '2.0.0',
     ]);
     // Once released and installed, it is an ordinary entry, planned only from below it.
-    expect(versions('2.1.0', '2.1.0')).toEqual(['2.6.2']);
-    expect(versions('2.0.0', '2.1.0')).toEqual(['2.1.0', '2.6.2']);
-    expect(versions('2.0.0', '2.0.0')).toEqual(['2.6.2']);
+    expect(versions('2.1.0', '2.1.0')).toEqual(['2.6.2', '2.7.0']);
+    expect(versions('2.0.0', '2.1.0')).toEqual(['2.1.0', '2.6.2', '2.7.0']);
+    expect(versions('2.0.0', '2.0.0')).toEqual(['2.6.2', '2.7.0']);
   });
 
   it('cites only decision records that exist and names a canonical segment for each change', () => {
