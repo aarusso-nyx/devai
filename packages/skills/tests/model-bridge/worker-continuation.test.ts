@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCliAttempt, AgentCliAttemptOptions } from '../../src/agent-cli/index.js';
 import { runWorkerSession } from '../../src/agent-cli/worker-session.js';
+import type { HarnessHistory } from '../../src/model-bridge/history.js';
 import {
   HARNESS_FLAGS_OFF,
   HARNESS_LIMITS,
@@ -12,6 +13,20 @@ import {
   openChecklistItems,
   type WorkerTurnObservation,
 } from '../../src/model-bridge/worker-harness.js';
+
+// Off by default; a test turns it on to make the session's next history drop its first
+// turn, which only the session's own pre-spawn guard can catch.
+const tamper = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/model-bridge/history.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/model-bridge/history.js')>();
+  return {
+    ...actual,
+    appendHistory: (history: HarnessHistory, ...messages: HarnessHistory['messages']) => {
+      const next = actual.appendHistory(history, ...messages);
+      return tamper.on ? { ...next, messages: next.messages.slice(1) } : next;
+    },
+  };
+});
 
 /** ADR-MDL-0010 decision 1 (IA-001, IA-002, IA-003). */
 const policy = JSON.parse(
@@ -234,6 +249,9 @@ describe('continuation decision', () => {
 });
 
 describe('runWorkerSession', () => {
+  afterEach(() => {
+    tamper.on = false;
+  });
   const options = (runSegment: ReturnType<typeof fakeProvider>['runSegment']) => ({
     invocation: INVOCATION,
     cwd: '/tmp/worktree',
@@ -251,6 +269,15 @@ describe('runWorkerSession', () => {
     });
     expect(provider.calls).toHaveLength(1);
     expect(session).toMatchObject({ continuations: 0, stop: 'flag-off' });
+  });
+
+  it('refuses a non-prefix history before the next segment is spawned', async () => {
+    const provider = fakeProvider([claudeStream({ text: 'partial' })]);
+    tamper.on = true;
+    await expect(runWorkerSession({ ...options(provider.runSegment), flags: ON })).rejects.toThrow(
+      'MODEL_BRIDGE_HISTORY_NOT_APPEND_ONLY',
+    );
+    expect(provider.calls).toHaveLength(1);
   });
 
   it('continues at most three times, each prompt a prefix extension of the previous call', async () => {
