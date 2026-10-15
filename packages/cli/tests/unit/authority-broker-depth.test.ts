@@ -684,12 +684,14 @@ describe('authority broker production boundary depth', () => {
           host.scope.apply_effect(effect('writeFileSync', [target, 'adapter\n']), () => 'allowed'),
         ).toBe('allowed');
       }
+      // .claude/settings.json is classified for init bind and init upgrade (ADR-GOV-0027), so the
+      // recipe installation is refused by action rather than as an unclassified resource.
       expect(() =>
         host.scope.apply_effect(
           effect('writeFileSync', [join(ROOT, '.claude/settings.json'), '{}\n']),
           () => 'forbidden',
         ),
-      ).toThrow('UNCLASSIFIED_RESOURCE');
+      ).toThrow('AUTHORITY_ACTION_DENIED');
     } finally {
       host.dispose();
     }

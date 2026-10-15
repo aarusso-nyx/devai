@@ -243,10 +243,13 @@ const R0502_FILE_DIGESTS: ReadonlyArray<readonly [string, string]> = [
 // and the package extension grants those three actions typed git-ref authority.
 // The backlog add description declared its round tracking write (#306, #307): only the registry
 // and its generated view changed.
+// ADR-GOV-0027 re-pinned the package extension: init bind and init upgrade gain derived binding
+// authority over the workflow skill roots, the host hook settings, .devai/hooks and the
+// workflow-skills binding receipt; the core source is unchanged.
 const FIXED_REPOSITORY_ID = 'devai-ia-005';
 const R0502_CORE_SOURCE_DIGEST = '18884489d6f36d21ff09f5578a2ae5fc5e49879b4cce715eb0ac0704235a6aa0';
 const R0502_PACKAGE_EXTENSION_DIGEST =
-  '83eee5dda73173720a9eab0ada9e1b3ddf79e2f5ce3d0fcf5dc546e296765fe2';
+  '991069eca2d23c91802e055e9a8b65781a7098596ed43c32c3e88889355f7878';
 
 describe('IA-005: the registry, its views, the core rules, and devai-adopter-authority are byte-identical to R-0502', () => {
   it.each(R0502_FILE_DIGESTS)('%s is byte-identical to 38a0a5df', (path, digest) => {
