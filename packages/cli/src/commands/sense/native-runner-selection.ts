@@ -4,9 +4,10 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readCandidateFile } from '@devai-nyx/sensors';
 import { sha256Hex } from '../../services/check-runner/canonical.js';
-import { trackedPaths, isHarnessMutatedPath } from '../../services/check-runner/policy-git.js';
+import { isHarnessMutatedPath } from '../../services/check-runner/policy-git.js';
 import type { PlannedTask } from '../../services/check-runner/types.js';
 import { assertNativeConfigCapabilities } from './native-config-capabilities.js';
+import { nativeCandidateLinkMetadata } from './native-candidate-links.js';
 import { nativeCoverageGitIdentity } from './native-coverage-host.js';
 import type { NativeTestResultContract } from './native-test-results.js';
 
@@ -187,12 +188,7 @@ export function nativeRunnerSelection(
     )
       throw new Error('SENSE_NATIVE_COVERAGE_ADAPTER_INSTANCE_MISMATCH');
   }
-  const inputs = new Set(task.inputPaths);
-  for (const path of trackedPaths(root)) {
-    if (isHarnessMutatedPath(path)) continue;
-    if (!inputs.has(path)) throw new Error('SENSE_NATIVE_CONFIG_CLOSURE_INCOMPLETE');
-    readCandidateFile(root, path);
-  }
+  const candidateLinks = nativeCandidateLinkMetadata(root, task.inputPaths);
   const packages: Record<string, string> = {};
   const visited = new Set<string>();
   const resolveManifest = (from: string, name: string): string => {
@@ -292,6 +288,7 @@ export function nativeRunnerSelection(
     runnerExecutable: task.executable.sha256,
     packages,
     inputPackages,
+    candidateLinks,
     selection,
   });
 }
