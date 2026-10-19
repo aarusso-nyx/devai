@@ -22,6 +22,12 @@ inspector_acceptance:
 
 # Bound unconsumed directory links as native candidate metadata
 
+## Status
+
+Accepted implementation contract for the authorized native measurement repair.
+Implementation acceptance does not establish an adopter verdict; the independent
+adversarial obligations and existing release gates remain mandatory.
+
 ## Context
 
 ADR-SCR-0017 requires the complete tracked candidate closure and a link-free
@@ -71,7 +77,7 @@ that traverses an alias inside collection scope, remains unsupported and refuses
 standing. A successful metadata census is never proof of a successful test, real
 nonce, complete native collection or authentic execution origin.
 
-## Validation and limits
+## Inspector Adversarial Acceptance
 
 Independent tests must reproduce the old refusal using a real Git/native fixture,
 then execute the accepted shape through the owned native path and built reporter
@@ -82,8 +88,32 @@ standing and actual alias reads. Raw diagnostics and inconclusive outcomes remai
 visible. Linux plan/transport acceptance requires its own observation; a Darwin
 runtime refusal establishes no Linux transport support.
 
+## Consequences
+
+The versioned native selection identity changes, including an empty entry list in
+repositories without aliases. Previously issued native selections require a fresh
+execution; portable historical task keys and evidence bytes remain unchanged.
+Unconsumed aliases are admitted only as closed metadata, while actual alias reads
+continue to refuse standing. Linux transport support remains separately unproven.
+
 This is an accepted implementation contract, not an adopter measurement or
 readiness approval. Independent final review, affected PR checks, full release RC,
 packed-adopter verification, rehearsal and authenticated publication remain
 required under their existing official workflows. No threshold, effect, authority,
 trust, proof history or application behavior changes.
+
+## Alternatives Considered
+
+Dropping tracked aliases from the candidate census would omit committed inputs and
+is rejected. Following aliases through the regular-file reader would broaden
+execution and observation authority and is rejected. Rewriting the adopter's
+fixture alias would mix a product change into provider measurement repair. The
+closed metadata identity preserves the complete candidate census and the existing
+strict refusal for consumed paths.
+
+## Affected Rules
+
+- `packages/cli/src/commands/sense/native-candidate-links.ts` defines the closed
+  candidate-link metadata validation and freshness observations.
+- `packages/cli/src/commands/sense/native-runner-selection.ts` binds that metadata
+  into native selection identity without broadening strict file readers.
