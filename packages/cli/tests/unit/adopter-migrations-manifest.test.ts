@@ -220,7 +220,7 @@ describe('#264: the adopter migration manifest', () => {
       expect.objectContaining({
         id: 'MIG-2.6.4-native-reporter-identity-refresh',
         kind: 'rebind',
-        decision_records: ['ADR-SCR-0017'],
+        decision_records: ['ADR-SCR-0017', 'ADR-SCR-0021'],
         segments: ['authority'],
         files: ['.devai/config/authority-policy.json'],
       }),
