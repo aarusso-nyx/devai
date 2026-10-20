@@ -23,7 +23,10 @@ import {
   assertNativeRunnerDeclaration,
 } from '../../src/commands/sense/native-runner-selection.js';
 import type { PlannedTask } from '../../src/services/check-runner/types.js';
-import type { NativeTestResultContract } from '../../src/commands/sense/native-test-results.js';
+import {
+  nativeTestId,
+  type NativeTestResultContract,
+} from '../../src/commands/sense/native-test-results.js';
 
 const { npmPackOutput } = (await import(
   new URL('../../../../scripts/npm-pack-output.mjs', import.meta.url).href
@@ -47,6 +50,14 @@ const population: NativeTestResultContract = {
   },
   transport: { kind: 'direct' },
   executableFiles: ['backend/tests/one.test.ts'],
+  requiredTestIds: [
+    nativeTestId(
+      'canonical-config-fixture',
+      'backend/tests/one.test.ts',
+      [],
+      'executes the original semantic assertion',
+    ),
+  ],
 };
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -71,12 +82,25 @@ function fixture() {
 }
 function task(words: string[], cwd = '.'): PlannedTask {
   // A recipe-only test value; it is never used to mint a binding, execute or claim a reading.
+  const argv = ['runner', ...words];
+  const executablePath = realpathSync(process.execPath);
   return {
-    argv: ['runner', ...words],
+    nodeId: 'canonical-config-recipe-fixture',
+    taskKey: 'canonical-config-recipe-fixture',
+    dependencies: [],
+    argv,
     cwd,
-    executable: { path: realpathSync(process.execPath) },
+    executable: {
+      path: executablePath,
+      sha256: createHash('sha256').update(readFileSync(executablePath)).digest('hex'),
+    },
+    inputDigest: createHash('sha256').update(JSON.stringify({ argv, cwd })).digest('hex'),
+    inputPaths: [],
+    matchedChangedPaths: [],
+    cacheState: 'execute',
+    reason: 'Recipe-only unit fixture; no execution or reading standing.',
     outputContract: { kind: 'command-result', resultPopulation: population },
-  } as PlannedTask;
+  };
 }
 const words = (flag = '--config', value = config) => [
   'run',
