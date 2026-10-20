@@ -11,6 +11,9 @@ missing, malformed or inconsistent native results.
 - Bind unrelated tracked internal directory links as opaque candidate metadata
   under ADR-SCR-0021. Configuration, executable and actual alias reads still
   refuse; no generic link traversal or Linux transport support is inferred.
+- Resolve the already validated repository-relative native configuration to its
+  canonical absolute execution argument. Bind its bytes and preparation in the
+  selection identity; external, linked and swapped configuration remains refused.
 - Refresh compiled framework and authority identities through registered upgrade.
   Preserve all thresholds, the 69-action surface and the trusted verifier
   `@aarusso-nyx/devai@2.4.0`; existing evidence histories retain their bytes.
