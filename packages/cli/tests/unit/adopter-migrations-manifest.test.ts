@@ -13,13 +13,16 @@ import {
   releasesInRange,
 } from '../../src/services/adopter-migrations.js';
 import { resolveCliVersion } from '../../src/version.js';
+import { frozen280MigrationManifest } from '../helpers/migration-history.js';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
-const MANIFEST = JSON.parse(
+const CURRENT_MANIFEST = JSON.parse(
   readFileSync(join(ROOT, 'law/policy/adopter-migrations.json'), 'utf8'),
 ) as Record<string, unknown>;
-const manifest = loadAdopterMigrations();
-const changes = manifest.releases.flatMap((release) => release.changes);
+const MANIFEST = frozen280MigrationManifest();
+const manifest = parseAdopterMigrations(MANIFEST);
+const currentManifest = loadAdopterMigrations();
+const changes = currentManifest.releases.flatMap((release) => release.changes);
 const decisionRecords = new Set(
   readdirSync(join(ROOT, 'law/adr'))
     .map((name) => /^(ADR-[A-Z]{3}-[0-9]{4})-/u.exec(name)?.[1])
@@ -53,6 +56,44 @@ const CONFIGURATION_NEUTRAL_RELEASES: ReadonlyMap<string, { from: string; reason
   ]);
 
 describe('#264: the adopter migration manifest', () => {
+  it('adds only the complete approved 2.9 candidate entry to the immutable 2.8 manifest', () => {
+    const successor = {
+      version: '2.9.0',
+      status: 'unreleased',
+      changes: [
+        {
+          id: 'MIG-2.9.0-constitution-1-2-1-documentation-implementation',
+          kind: 'constitution',
+          summary:
+            'Constitution 1.2.1 adds the exact documentation implementation core specialization. A versioned Architect-authored adopter policy may explicitly list finite executable files under docs/ for Engineer implementation authority, excluding protected tests and architectural specifications. Existing unselected docs authority, focused-regression limits, proof-reconciliation/index safeguards and all other declared inputs remain unchanged. Full constitution review and explicit registered binding are required; upgrading does not invent a file list, provision reconciliation, recover proofs, publish artifacts or grant downstream acceptance.',
+          decision_records: ['ADR-AUT-0009'],
+          segments: ['constitution', 'adopter-policy', 'authority'],
+          files: [
+            '.devai/pin/constitution.md',
+            '.devai/config/project.json',
+            '.devai/config/adopter-policy-binding.json',
+            '.devai/config/authority-policy.json',
+          ],
+          decision_required: true,
+          constitution: {
+            from: '1.2.0',
+            to: '1.2.1',
+          },
+          obligation: {
+            check: 'constitution-version',
+            requirement:
+              'Review ADR-AUT-0009 and the complete adopter pin delta to the exact installed Constitution 1.2.1 (SHA-256 4dbb9caa8961cf3bbf8070faf7525711b018b1aaa3b47b17ae9a85f55cf4b57c), then explicitly request init upgrade --constitution (or init bind --constitution). Documentation implementation additionally requires the exact approved finite policy list and registered adopter-policy binding; no list is inferred.',
+          },
+        },
+      ],
+    };
+    expect(CURRENT_MANIFEST).toEqual({ ...MANIFEST, releases: [...manifest.releases, successor] });
+    expect(currentManifest.releases.at(-1)).toEqual(successor);
+    expect(resolveCliVersion()).toBe('2.9.0');
+    expect(plannedReleases(currentManifest, '2.8.0', '2.9.0')).toEqual([successor]);
+    expect(plannedReleases(currentManifest, '2.8.0', '2.8.0')).toEqual([successor]);
+  });
+
   it('validates against its schema with ascending releases and version-scoped change ids', () => {
     expect(manifest.baseline).toBe('1.6.0');
     expect(manifest.segments).toEqual([
@@ -316,7 +357,7 @@ describe('#264: the adopter migration manifest', () => {
       compareVersions(installed, manifest.baseline) > 0 &&
       !CONFIGURATION_NEUTRAL_RELEASES.has(installed)
     ) {
-      expect(manifest.releases.map((release) => release.version)).toContain(installed);
+      expect(currentManifest.releases.map((release) => release.version)).toContain(installed);
     }
     // Across a neutral release no released entry is planned and init upgrade only restamps the
     // version.
