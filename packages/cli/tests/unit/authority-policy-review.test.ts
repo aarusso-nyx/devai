@@ -338,11 +338,18 @@ async function productionFixture(
       'dist/runtime/index/broker.js',
       '// SYNTHETIC fixture identity, never a live package\n',
     );
-    put(
-      packageRoot,
-      'dist/law/constitution.md',
-      readFileSync(join(sourceRoot, 'law/constitution.md'), 'utf8'),
+    // Genuine 90632fe72cf0f46e0528ef3c04e925b92e6e7388 law bytes: keep this historical
+    // synthetic 2.7.1 / 1.2.0 transition independent of the current canonical constitution.
+    const historicalCanonical = readFileSync(
+      join(
+        sourceRoot,
+        'packages/cli/tests/fixtures/documentation-authority-current-main-baseline/canonical/law/constitution.md.txt',
+      ),
     );
+    expect(hash(historicalCanonical)).toBe(
+      'd5dfdc972161e0f848dd859be7bbfa510973c5c9a449a0f9e6b8960e4f5ac96a',
+    );
+    put(packageRoot, 'dist/law/constitution.md', historicalCanonical.toString('utf8'));
     put(
       root,
       '.devai/pin/constitution.md',
