@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.9.0 — Unreleased
+
+This minor release adds exact, opt-in documentation implementation authority under
+constitution 1.2.1 while preserving existing unselected path and role boundaries.
+
+- Declare a finite list of executable implementation files under docs/ in a
+  versioned adopter policy and bind it through the registered initialization path.
+- Grant Engineer implementation access only to those exact approved files; retain
+  Architect documentation and specification authority and existing test safeguards.
+- Refuse stale, missing, altered, foreign or incompatible specialization bindings
+  consistently across authority consumers, including rename endpoints.
+- Preserve the published 2.8.0 reconciliation safeguards and the trusted verifier
+  package. This release adds no automatic adopter list, proof recovery,
+  reconciliation-host provisioning or downstream operational authorization.
+
 ## 2.8.0 — 2026-10-25
 
 This minor release adds bounded recovery of a historical proof anchor and
