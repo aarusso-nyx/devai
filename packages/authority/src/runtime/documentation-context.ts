@@ -171,7 +171,7 @@ function nativePolicyRegistryEntries(values: readonly unknown[]): PolicyRegistry
   });
 }
 
-function readBound(root: string) {
+function readBound(root: string, requireDocumentation = true) {
   if (existsSync(join(root, JOURNAL))) fail();
   const population = new Map<string, string>();
   const read = (path: string) => {
@@ -201,8 +201,13 @@ function readBound(root: string) {
     )
       fail();
   }
-  const bound = receipt['documentation_implementation'];
-  if (!documentationImplementationProvenanceValid(bound)) return fail();
+  const rawBound = receipt['documentation_implementation'];
+  const bound = documentationImplementationProvenanceValid(rawBound) ? rawBound : undefined;
+  if (
+    (requireDocumentation || Object.hasOwn(receipt, 'documentation_implementation')) &&
+    bound === undefined
+  )
+    return fail();
   const required = [
     'schemaVersion',
     'policy_id',
@@ -282,21 +287,25 @@ function readBound(root: string) {
     source['policy_id'] !== receipt['policy_id'] ||
     source['policy_version'] !== receipt['policy_version'] ||
     sha(sourceBytes) !== receipt['source_digest_sha256'] ||
-    sha(sourceBytes) !== bound.source_digest_sha256
+    (bound !== undefined && sha(sourceBytes) !== bound.source_digest_sha256)
   )
     fail();
-  const files = documentationImplementationFiles(source['documentation_implementation']);
+  if (Object.hasOwn(source, 'documentation_implementation') !== (bound !== undefined))
+    return fail();
+  const files =
+    bound === undefined
+      ? []
+      : documentationImplementationFiles(source['documentation_implementation']);
   for (const path of files) regularPath(root, path, true);
   const pin = read('.devai/pin/constitution.md');
-  if (
-    !SUPPORTED_DOCUMENTATION_IMPLEMENTATION_CONSTITUTIONS.some(
-      (candidate) =>
-        candidate.version === bound.constitution.version &&
-        candidate.digest_sha256 === bound.constitution.digest_sha256 &&
-        sha(pin) === candidate.digest_sha256,
-    )
-  )
-    fail();
+  const supported = SUPPORTED_DOCUMENTATION_IMPLEMENTATION_CONSTITUTIONS.find(
+    (candidate) =>
+      sha(pin) === candidate.digest_sha256 &&
+      (bound === undefined ||
+        (candidate.version === bound.constitution.version &&
+          candidate.digest_sha256 === bound.constitution.digest_sha256)),
+  );
+  if (supported === undefined) return fail();
   const owner = owningPackage();
   const packageRead = (path: string) => {
     const bytes = readFileSync(
@@ -310,11 +319,16 @@ function readBound(root: string) {
   const canonicalConstitution = packageRead(join(owner.lawRoot, 'constitution.md'));
   if (
     !record(manifest) ||
-    manifest['name'] !== bound.framework_package.name ||
-    manifest['version'] !== bound.framework_package.version ||
+    manifest['name'] !== '@aarusso-nyx/devai' ||
+    typeof manifest['version'] !== 'string' ||
+    (bound !== undefined &&
+      (manifest['name'] !== bound.framework_package.name ||
+        manifest['version'] !== bound.framework_package.version)) ||
     canonicalConstitution !== pin
   )
-    fail();
+    return fail();
+  const packageBinding = { name: manifest['name'], version: manifest['version'] };
+  const constitutionBinding = { version: supported.version, digest_sha256: sha(pin) };
   const registry = parse(packageRead(join(owner.lawRoot, 'policy/action-registry.json')));
   if (
     !record(registry) ||
@@ -327,13 +341,16 @@ function readBound(root: string) {
   if (!record(project)) return fail();
   const id = repositoryId(root, project);
   if (
-    id !== bound.repository_id ||
+    (bound !== undefined && id !== bound.repository_id) ||
     policy['repository_id'] !== id ||
-    canonicalJson(policy['constitution']) !== canonicalJson(bound.constitution) ||
-    canonicalJson(policy['framework_package']) !== canonicalJson(bound.framework_package)
+    canonicalJson(policy['constitution']) !== canonicalJson(constitutionBinding) ||
+    canonicalJson(policy['framework_package']) !== canonicalJson(packageBinding)
   )
     fail();
-  const rules = documentationImplementationRules(files, id, classWriteVerbs(entries).root);
+  const rules =
+    bound === undefined
+      ? []
+      : documentationImplementationRules(files, id, classWriteVerbs(entries).root);
   if (!Array.isArray(policy['rules'])) return fail();
   const selected = policy['rules'].filter(
     (value: unknown) =>
@@ -343,31 +360,32 @@ function readBound(root: string) {
   );
   if (
     canonicalJson(selected) !== canonicalJson(rules) ||
-    bound.rule_count !== rules.length ||
-    bound.compiled_digest_sha256 !== sha(canonicalJson({ files, rules }))
+    (bound !== undefined &&
+      (bound.rule_count !== rules.length ||
+        bound.compiled_digest_sha256 !== sha(canonicalJson({ files, rules }))))
   )
     fail();
   const bindings: PolicyBindings = {
     repository_id: id,
-    package_binding: {
-      name: bound.framework_package.name,
-      version: bound.framework_package.version,
-    },
-    constitution_binding: { version: bound.constitution.version, digest_sha256: sha(pin) },
+    package_binding: packageBinding,
+    constitution_binding: constitutionBinding,
   };
-  const documentation = {
-    files,
-    rules,
-    provenance: {
-      capability_id: bound.capability_id,
-      repository_id: id,
-      source_digest_sha256: sha(sourceBytes),
-      constitution: bindings.constitution_binding,
-      framework_package: bindings.package_binding,
-      compiled_digest_sha256: sha(canonicalJson({ files, rules })),
-      rule_count: rules.length,
-    },
-  };
+  const documentation =
+    bound === undefined
+      ? undefined
+      : {
+          files,
+          rules,
+          provenance: {
+            capability_id: bound.capability_id,
+            repository_id: id,
+            source_digest_sha256: sha(sourceBytes),
+            constitution: bindings.constitution_binding,
+            framework_package: bindings.package_binding,
+            compiled_digest_sha256: sha(canonicalJson({ files, rules })),
+            rule_count: rules.length,
+          },
+        };
   const prepared = prepareAuthoritySourceRules(entries, bindings, documentation);
   const request = prepareBoundAdopterAuthoritySource(receipt);
   let adopter: BoundAdopterAuthorityExtension;
@@ -433,7 +451,28 @@ function readBound(root: string) {
   );
   if (!loaded.ok) return fail();
 
-  return { files, document: canonicalJson(policy), fingerprint: canonicalJson([...population]) };
+  return {
+    sourcePath,
+    hasDocumentation: bound !== undefined,
+    files,
+    document: canonicalJson(policy),
+    fingerprint: canonicalJson([...population]),
+  };
+}
+
+/** Internal commit-provenance proof. This is deliberately not exported from the
+ * package entrypoint and never registers or returns a documentation context. */
+export function verifyBoundAuthorityPolicy(root: string): {
+  readonly sourcePath: string;
+  readonly hasDocumentation: boolean;
+  readonly fingerprint: string;
+} {
+  const proof = readBound(realpathSync(root), false);
+  return Object.freeze({
+    sourcePath: proof.sourcePath,
+    hasDocumentation: proof.hasDocumentation,
+    fingerprint: proof.fingerprint,
+  });
 }
 
 /** Actual native boundary: only a repository root is accepted, never verification
