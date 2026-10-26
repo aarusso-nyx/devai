@@ -13,10 +13,15 @@ describe('exact AUT-0009 predecessor projection', () => {
   it('reverses only the approved complete current delta to the immutable 1.2.0 text', () => {
     expect(projectReconciliationConstitution(current)).toBe(frozenReconciliationConstitution());
   });
-  it('accepts the byte-identical held historical pin without rewriting it', () => {
-    const pin = readFileSync(resolve(ROOT, '.devai/pin/constitution.md'), 'utf8');
+  it('accepts the byte-identical frozen historical pin without rewriting it', () => {
+    const pin = frozenReconciliationConstitution();
     expect(pin).toBe(frozenReconciliationConstitution());
     expect(projectReconciliationConstitution(pin)).toBe(pin);
+  });
+  it('binds the genuinely adopted current pin to the exact current source and frozen predecessor', () => {
+    const pin = readFileSync(resolve(ROOT, '.devai/pin/constitution.md'), 'utf8');
+    expect(pin).toBe(current);
+    expect(projectReconciliationConstitution(pin)).toBe(frozenReconciliationConstitution());
   });
   it('refuses an altered current article outside the approved specialization', () => {
     expect(() =>

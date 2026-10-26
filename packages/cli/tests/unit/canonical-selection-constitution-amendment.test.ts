@@ -39,15 +39,15 @@ describe('REC-B1-A canonical-selection contract authoring', () => {
     );
   });
 
-  it('requires real successor pin parity before integration (binding approval held)', () => {
-    const source = projectReconciliationConstitution(read('law/constitution.md'));
+  it('requires genuine adopted successor pin and policy parity while retaining the exact historical projection', () => {
+    const source = read('law/constitution.md');
     const pin = read('.devai/pin/constitution.md');
-    expect(parseConstitutionVersion(pin)).toBe('1.2.0');
-    expect(pin).toBe(frozenReconciliationConstitution());
+    expect(parseConstitutionVersion(pin)).toBe('1.2.1');
+    expect(projectReconciliationConstitution(pin)).toBe(frozenReconciliationConstitution());
     expect(pin).toBe(source);
     const policy = JSON.parse(read('.devai/config/authority-policy.json')) as {
       constitution: { version: string; digest_sha256: string };
     };
-    expect(policy.constitution).toEqual({ version: '1.2.0', digest_sha256: sha256(source) });
+    expect(policy.constitution).toEqual({ version: '1.2.1', digest_sha256: sha256(source) });
   });
 });
