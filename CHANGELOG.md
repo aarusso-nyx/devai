@@ -12,8 +12,9 @@ constitution 1.2.1 while preserving existing unselected path and role boundaries
 - Refuse stale, missing, altered, foreign or incompatible specialization bindings
   consistently across authority consumers, including rename endpoints.
 - Preserve the published 2.8.0 reconciliation safeguards and the trusted verifier
-  package. This release adds no automatic adopter list, proof recovery,
-  reconciliation-host provisioning or downstream operational authorization.
+  package `@aarusso-nyx/devai@2.4.0`. This release adds no automatic adopter list,
+  proof recovery, reconciliation-host provisioning or downstream operational
+  authorization.
 
 ## 2.8.0 — 2026-10-25
 
