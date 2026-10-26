@@ -8,6 +8,19 @@ import { ROOT, canonicalSha256, readJson, sha256 } from '../fixtures/governance-
 
 const ADR = 'ADR-EVI-0007';
 const CI_ADR = 'ADR-CHK-0010';
+const DOCUMENTATION_ADR = 'ADR-AUT-0009';
+const documentationFile = 'ADR-AUT-0009-exact-documentation-implementation.md';
+const documentationSubjects = [
+  'law/constitution.md',
+  'law/schemas/adopter-policy.schema.json',
+  'packages/authority/src/documentation-implementation.ts',
+  'packages/authority/src/runtime/policy-loader.ts',
+  'packages/authority/src/runtime/documentation-context.ts',
+  'scripts/check-commit-range.mjs',
+  'packages/cli/src/services/adopter-policy-binding.ts',
+  'packages/cli/src/services/write-scope/index.ts',
+  'packages/spec/src/translation-validation/path-authority.ts',
+];
 const ciFile = 'ADR-CHK-0010-required-native-apfs-qualification.md';
 const ciSubjects = [
   '.github/workflows/pull-request-checks.yml',
@@ -96,8 +109,10 @@ const prior = historical.records.map((record): AdrRecordFixture => ({
   ...record,
   status: ['ADR-GOV-0027', 'ADR-AUT-0008'].includes(record.adr_id) ? 'accepted' : record.status,
 }));
-const reconciliationPaths = paths.filter((path) => path !== ciFile);
-const reconciliationRecords = records.filter((record) => record.adr_id !== CI_ADR);
+const qualificationPaths = paths.filter((path) => path !== documentationFile);
+const qualificationRecords = records.filter((record) => record.adr_id !== DOCUMENTATION_ADR);
+const reconciliationPaths = qualificationPaths.filter((path) => path !== ciFile);
+const reconciliationRecords = qualificationRecords.filter((record) => record.adr_id !== CI_ADR);
 
 describe('ADR-EVI-0007 bounded authoring contract', () => {
   it('validates accepted frontmatter, required body sections and exact non-superseding subjects', () => {
@@ -128,8 +143,8 @@ describe('ADR-EVI-0007 bounded authoring contract', () => {
     expect(reconciliationRecords).toHaveLength(134);
     expect(reconciliationRecords.filter((record) => record.adr_id !== ADR)).toEqual(prior);
     expect(reconciliationRecords.filter((record) => record.adr_id === ADR)).toHaveLength(1);
-    expect(paths).toHaveLength(136);
-    expect(records).toHaveLength(135);
+    expect(qualificationPaths).toHaveLength(136);
+    expect(qualificationRecords).toHaveLength(135);
     expect(records.filter((record) => record.adr_id === CI_ADR)).toEqual([
       {
         file: `law/adr/${ciFile}`,
@@ -188,7 +203,7 @@ describe('ADR-EVI-0007 bounded authoring contract', () => {
 
   it('accounts separately for exact native qualification without changing prior subject lineages', () => {
     const before = resolveAdrFixture(reconciliationRecords, reconciliationPaths.length);
-    const after = resolveAdrFixture(records, paths.length);
+    const after = resolveAdrFixture(qualificationRecords, qualificationPaths.length);
     expect(after.ok).toBe(true);
     expect(after.errors).toEqual([]);
     expect(after.adrs.filter((record) => record.adr_id !== CI_ADR)).toEqual(before.adrs);
@@ -201,6 +216,66 @@ describe('ADR-EVI-0007 bounded authoring contract', () => {
         .map((subject) => ({ subject, lineage_members: [CI_ADR], effective_head: CI_ADR })),
     );
     expect(after.effective_authorities).toEqual([...before.effective_authorities, CI_ADR].sort());
+  });
+
+  it('accounts for only the exact documentation ADR without weakening historical populations or lineages', () => {
+    expect(paths).toHaveLength(137);
+    expect(records).toHaveLength(136);
+    expect(records.filter((record) => record.adr_id === DOCUMENTATION_ADR)).toEqual([
+      {
+        file: `law/adr/${documentationFile}`,
+        adr_id: DOCUMENTATION_ADR,
+        format: 'v2',
+        title: 'Exact documentation implementation core specialization',
+        status: 'accepted',
+        date: '2026-10-25',
+        supersedes: ['ADR-CHK-0009'],
+        affected_rules: documentationSubjects,
+      },
+    ]);
+    const before = resolveAdrFixture(qualificationRecords, qualificationPaths.length);
+    const after = resolveAdrFixture(records, paths.length);
+    expect(after.ok).toBe(true);
+    expect(after.errors).toEqual([]);
+    expect(before.ok).toBe(true);
+    expect(before.adrs.find((record) => record.adr_id === 'ADR-CHK-0009')).toMatchObject({
+      effective: true,
+      effective_affected_rules: ['scripts/check-commit-range.mjs'],
+    });
+    expect(after.adrs.filter((record) => record.adr_id !== DOCUMENTATION_ADR)).toEqual(
+      before.adrs.map((record) =>
+        record.adr_id === 'ADR-CHK-0009'
+          ? { ...record, effective: false, effective_affected_rules: [] }
+          : record,
+      ),
+    );
+    const oldScriptAuthority = {
+      subject: 'scripts/check-commit-range.mjs',
+      lineage_members: ['ADR-CHK-0009'],
+      effective_head: 'ADR-CHK-0009',
+    };
+    expect(before.subject_authorities).toContainEqual(oldScriptAuthority);
+    expect(
+      after.subject_authorities.filter((row) => !row.lineage_members.includes(DOCUMENTATION_ADR)),
+    ).toEqual(before.subject_authorities.filter((row) => row.effective_head !== 'ADR-CHK-0009'));
+    expect(
+      after.subject_authorities.filter((row) => row.lineage_members.includes(DOCUMENTATION_ADR)),
+    ).toEqual(
+      [...documentationSubjects].sort().map((subject) => ({
+        subject,
+        lineage_members:
+          subject === 'scripts/check-commit-range.mjs'
+            ? [DOCUMENTATION_ADR, 'ADR-CHK-0009']
+            : [DOCUMENTATION_ADR],
+        effective_head: DOCUMENTATION_ADR,
+      })),
+    );
+    expect(after.effective_authorities).toEqual(
+      [
+        ...before.effective_authorities.filter((id) => id !== 'ADR-CHK-0009'),
+        DOCUMENTATION_ADR,
+      ].sort(),
+    );
   });
 
   it('repins only the current README exception bytes and retains explicit unqualified runtime boundaries', () => {
