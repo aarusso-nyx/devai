@@ -367,6 +367,9 @@ export function resolveReleasePolicySnapshot(input: {
         parsedBinding.binding.source_path,
         ...ADOPTER_POLICY_TARGETS.filter((path) => candidate.paths.includes(path)),
         PIN,
+        ...(parsedBinding.binding.documentation_implementation === undefined
+          ? []
+          : ['.devai/config/authority-policy.json']),
         locks.package_manifest.path,
         ...locks.lockfiles.map((lock) => lock.path),
       ]),
