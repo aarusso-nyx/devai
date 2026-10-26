@@ -5,10 +5,13 @@ type: adr
 status: accepted
 date: 2026-10-25
 authority: Architect
-supersedes: []
+supersedes:
+  - ADR-CHK-0009
 provenance:
   - law/constitution.md Article 6
   - law/constitution.md Article 10
+  - law/adr/ADR-CHK-0008-rebase-update-branch.md
+  - law/adr/ADR-CHK-0009-commit-range-admits-engineer-focused-regression-tests.md
   - law/adr/ADR-AUT-0003-governed-adopter-path-authority.md
   - law/adr/ADR-AUT-0004-class-write-verbs-for-adopter-path-authority.md
   - Owner instruction on 2026-10-25 to prepare the upstream correction
@@ -17,6 +20,8 @@ affected_rules:
   - law/schemas/adopter-policy.schema.json
   - packages/authority/src/documentation-implementation.ts
   - packages/authority/src/runtime/policy-loader.ts
+  - packages/authority/src/runtime/documentation-context.ts
+  - scripts/check-commit-range.mjs
   - packages/cli/src/services/adopter-policy-binding.ts
   - packages/cli/src/services/write-scope/index.ts
   - packages/spec/src/translation-validation/path-authority.ts
@@ -27,7 +32,7 @@ inspector_acceptance:
   - IA-004 -- Only listed executable implementation files route to Engineer; unlisted documentation remains Architect and test authority including the existing focused-regression rule is preserved.
   - IA-005 -- Missing, stale, forged, or cross-repository source, constitution, package, compiled digest, or receipt provenance fails closed across all authority consumers.
   - IA-006 -- A failed or interrupted bind cannot expose preliminary authorization; ordinary writes require complete registered materialization and coherent receipt provenance.
-  - IA-007 -- Broker, write scope, Doctor, release policy, frames, mutation validation, and verification effect inference agree on the same validated specialization or refuse missing context.
+  - IA-007 -- Broker, write scope, Doctor, release policy, frames, mutation validation, verification effect inference, and commit-range provenance agree on the same validated specialization or refuse missing context.
 ---
 
 # Exact documentation implementation core specialization
@@ -112,6 +117,70 @@ must receive verified context rather than independently infer a docs exception.
 No policy path, receipt, package fixture, or declaration may serve as a generic
 capability handle outside this closure.
 
+### Commit-range provenance and retained materialization
+
+This forward record carries the bounded documentation and generated-policy
+changes to the author-path table. Accepted ADR-CHK-0008 and ADR-CHK-0009 remain
+byte-for-byte unchanged. Following the existing forward-amendment convention,
+this record supersedes ADR-CHK-0009 only for the shared
+`scripts/check-commit-range.mjs` affected-rule subject. It retains that record's
+focused-regression test row and every other prior row and rule except the exact
+documentation and generated-policy dispositions stated here. Supersession is
+resolved per affected-rule subject under `law/policy/adr-validation.json`; it
+does not transfer authority over the earlier workflow or other subjects.
+
+| Path                                                                   | Admitted author                                                                              | Required evidence                                                                                                                |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Exact executable documentation implementation selected by ADR-AUT-0009 | Engineer only                                                                                | Complete native proof in both the prior parent and implementation commit, with unchanged binding                                 |
+| Unselected documentation with no invalid claimed specialization        | Architect                                                                                    | Existing path, role and provenance rules                                                                                         |
+| `.devai/config/authority-policy.json` retained for this native proof   | Architect only in the same checkpoint that changes its actual validated `law/policy/` source | Genuine registered materialization and complete source pairing; no Machine grant, handwritten output or general config authority |
+
+A claimed specialization with stale, invalid or unsupported evidence refuses;
+it does not fall back to Architect authority.
+
+Commit-range provenance is an authority consumer of this same specialization.
+Its legacy `docs/` author row cannot override a verified exact Engineer-owned
+implementation. The selected path admits only Engineer; unselected documentation
+retains its legacy row. This does not transfer tests or specifications, expand
+the focused-regression verb, or admit Architect implementation writes.
+
+Judge a changed implementation against immutable Git evidence for its parent
+and its own commit, not the range head or current worktree. The registered
+binding must already exist before the Engineer commit, and its source, receipt,
+pin, materialized configuration and package identity must remain coherent and
+unchanged through that implementation commit. A later bind cannot authorize an
+earlier write; a source-policy-plus-implementation commit cannot grant itself
+authority. Check both rename endpoints and retain normal deletion checks.
+
+Use the common package-owned native verifier and opaque context. Preserve
+complete receipt/source/materialized digests, exact supported constitution and
+actual owning-package identity, repository identity, compiled rules and full
+policy integrity. Preserve journal, path-mode, freshness and enforcement
+refusals. Do not mint a context from a caller-supplied list, inferred version,
+rewritten project name, or reconstructed historical receipt. A missing or
+incompatible native verifier is a verification refusal, not an invitation to
+execute arbitrary historical code or add a broader version allowlist.
+
+The native proof includes the actual `.devai/config/authority-policy.json`
+produced by registered materialization. When that proof is needed in a Git
+range, retain those exact generated bytes in a preceding governed source-policy
+checkpoint. This one output is paired with the actual validated `law/policy/`
+source that the same checkpoint changes, under the exact forward row above. No
+handwritten policy, general config-tracking permission, or unconditional
+Architect generated-file grant is created. The ignore-rule adjustment and
+registered output are separately reviewed implementation and binding steps;
+this record is not a claim that either has already occurred. Existing receipts
+and their closed schemas are not widened to fabricate missing evidence.
+
+Acceptance must use genuine registered binding and real Git ranges: valid
+selected Engineer writes, selected Architect refusals, unselected/protected
+refusals, later-bind and same-commit self-grant negatives, historical removal,
+parent/current evidence tampering, actual package mismatch, journal and path
+mode controls. Existing exact author/committer identity, App exception,
+no-merge, grammar, change-family and focused-regression checks remain intact.
+This clarifies the already approved all-consumers closure; it neither changes
+constitution bytes nor establishes general historical-package compatibility.
+
 ## Consequences
 
 The five motivating STYNX paths can be represented in an exact future adopter
@@ -192,7 +261,7 @@ it adds no permission and does not mark unfinished verification complete.
 - IA-004 -- Only listed executable implementation files route to Engineer; unlisted documentation remains Architect and test authority including the existing focused-regression rule is preserved.
 - IA-005 -- Missing, stale, forged, or cross-repository source, constitution, package, compiled digest, or receipt provenance fails closed across all authority consumers.
 - IA-006 -- A failed or interrupted bind cannot expose preliminary authorization; ordinary writes require complete registered materialization and coherent receipt provenance.
-- IA-007 -- Broker, write scope, Doctor, release policy, frames, mutation validation, and verification effect inference agree on the same validated specialization or refuse missing context.
+- IA-007 -- Broker, write scope, Doctor, release policy, frames, mutation validation, verification effect inference, and commit-range provenance agree on the same validated specialization or refuse missing context.
 
 ## Refreshed integration and future adoption boundary
 
