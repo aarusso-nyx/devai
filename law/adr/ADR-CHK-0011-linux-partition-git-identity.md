@@ -35,7 +35,8 @@ inspector_acceptance:
   - IA-002 -- Partition aggregation retains all candidate, base, plan, policy digest, node ownership and PASS checks; an actual Git version mismatch remains a refusal.
   - IA-003 -- Acquisition refuses altered source and fails closed when the developer signature or the reviewed, independently corroborated signing-key binding is unavailable or invalid.
   - IA-004 -- Failure diagnostics disclose only bounded validated structural information and never raw untrusted test output or untrusted GitHub workflow commands.
-  - IA-005 -- A real hosted Linux trial records toolchain dependencies and end-to-end duration without treating a test failure or timeout as a pass.
+  - IA-005 -- A hosted Linux trial records toolchain dependencies and end-to-end duration while cancellation, timeout, failed checks and missing reports remain failures.
+  - IA-006 -- The workflow checker and tests verify a finite Linux partition job timeout without modifying per-task timeout, test assertions or aggregate verdict rules.
 ---
 
 # Linux partition Git identity
@@ -56,8 +57,14 @@ Preserve the runner's full actual version observation and the aggregate's existi
 
 Capture runner stdout, stderr, diagnostic files, and error output privately; do not tee raw data into logs or upload raw data. The published partition report must be a strictly validated projection sufficient to retain every existing aggregate condition; aggregate findings, summaries, errors, and malformed-input handling must not interpolate untrusted text. The projection must preserve all fields and semantics needed for every existing equality and failure check, and fail closed if it cannot do so. Report only bounded validated diagnostic categories and, where a reporter can be bound to the exact run, hashed file identities and numeric test ordinals. Do not publish untrusted stdout, stderr, assertion values, paths, test names or arbitrary error messages. A missing or unbound diagnostic remains unavailable and does not change the failed result. Do not alter existing assertions to accommodate this decision.
 
+## Partition job budget proposed
+
+In PR #439 run 40591180064 attempt 1, the CLI job was cancelled after 20 minutes 14 seconds; its affected step logged an executed PASS for `test:cli` after 1,121,936 ms, while the aggregate failed on the cancelled job. This timing is consistent with the existing 20-minute job budget, but the cancellation actor is not established. The job verdict is not PASS. A cold provisioner adds work whose hosted duration is not yet measured.
+
+Propose a finite 30-minute job timeout for each Linux partition when the source-pinned Git provisioner is integrated. Keep native APFS and aggregate timeouts unchanged. This is a preliminary operational budget, not a measured completion guarantee: qualify it on representative hosted cold runs and revise before integration if evidence requires. Keep the runner's existing individual task timeout, all tests, ownership and report checks unchanged. A cancelled or timed-out partition and a missing report remain failures. The workflow checker and Inspector tests must enforce these bounds and safeguards.
+
 ## Acceptance and authority
 
-Inspector acceptance requires adversarial acquisition, path, signature, data-leak and aggregation tests and a hosted Linux build with measured duration, dependencies, exact tool identity and full partition outcomes. Account for the existing 20-minute job limit; any timeout change must follow measurements and retain all checks. The original CLI failure needs its own evidence and repair, not a claim that the identity correction fixes it.
+Inspector acceptance requires adversarial acquisition, path, signature, data-leak and aggregation tests and a hosted Linux build with measured duration, dependencies, exact tool identity and full partition outcomes. Measure the proposed 30-minute job budget on hosted cold runs and retain all checks; this record alone does not prove it is sufficient. The original CLI failure needs its own evidence and repair, not a claim that the identity correction fixes it.
 
 Evaluate each workflow-changing commit against the forbidden-action scanner, including the active ADR path-coverage exception. Where an Owner receipt is required, bind it to the exact commit; review and receipt are separate from the workflow change. DEVAI AGENTS.md reserves source publication, push, merge and pull requests to appropriately authorized orchestrator operations; this record authorizes none of them.
