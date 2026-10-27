@@ -22,6 +22,11 @@ function fixture() {
     mkdirSync(join(path, file, '..'), { recursive: true });
     writeFileSync(join(path, file), readFileSync(join(root, file)));
   }
+  const file = join(path, workflow);
+  const candidate = parseDocument(readFileSync(file, 'utf8'));
+  candidate.setIn(['jobs', 'gate-cli', 'timeout-minutes'], 30);
+  candidate.setIn(['jobs', 'gate-rest', 'timeout-minutes'], 30);
+  writeFileSync(file, String(candidate));
   return path;
 }
 function findings(job: string, value: unknown) {
@@ -43,19 +48,31 @@ describe('proposed partition job budgets', () => {
     expect(doc.getIn(['jobs', 'native-apfs', 'timeout-minutes'])).toBe(15);
     expect(doc.getIn(['jobs', 'gate', 'timeout-minutes'])).toBe(10);
   });
-  for (const job of ['gate-cli', 'gate-rest']) {
-    for (const invalid of [undefined, 0, -1, 30.5, 31, '30']) {
-      it(`checker rejects ${String(invalid)} for ${job}`, () => {
-        expect(findings(job, invalid)).not.toEqual([]);
+  it('accepts the clean proposed 30/30/15/10 baseline without findings', () => {
+    const result = checkWorkflowTree(fixture());
+    expect(
+      result.findings.filter((f: { file: string }) => f.file === 'pull-request-checks.yml'),
+    ).toEqual([]);
+  });
+  for (const [job, budget] of [
+    ['gate-cli', 30],
+    ['gate-rest', 30],
+    ['native-apfs', 15],
+    ['gate', 10],
+  ] as const) {
+    for (const invalid of [undefined, 0, -1, 1.5, budget + 1, String(budget)]) {
+      it(`checker returns the timeout-specific finding for ${String(invalid)} in ${job}`, () => {
+        const result = findings(job, invalid);
+        expect(result).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              code: 'CI_PREFLIGHT_TIMEOUT_INVALID',
+              file: 'pull-request-checks.yml',
+              detail: expect.stringContaining(`jobs.${job}`),
+            }),
+          ]),
+        );
       });
     }
-  }
-  for (const [job, altered] of [
-    ['native-apfs', 30],
-    ['gate', 30],
-  ] as const) {
-    it(`checker rejects changing the ${job} limit`, () => {
-      expect(findings(job, altered)).not.toEqual([]);
-    });
   }
 });
