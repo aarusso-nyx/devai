@@ -204,7 +204,13 @@ const PREFLIGHT_ALLOWED_SCRIPTS = [
 // The collapsed lane (ADR-CHK-0001): the step ids in order and the commands
 // each must carry.
 const PREFLIGHT_STEP_ID = 'preflight';
-const PREFLIGHT_LANE_STEP_IDS = ['install', PREFLIGHT_STEP_ID, 'affected'];
+const PREFLIGHT_LANE_STEP_IDS = [
+  'provision-git',
+  'verify-git',
+  'install',
+  PREFLIGHT_STEP_ID,
+  'affected',
+];
 // Per-event bindings (ADR-CHK-0004, remote-preflight-contract.md Queue
 // admission): the merge_group head and base under merge_group, the pull
 // request head and base otherwise; the job binds the base once and every base
@@ -221,7 +227,6 @@ const PREFLIGHT_BASE_BINDING =
 // previous one.
 const PREFLIGHT_CONCURRENCY_GROUP =
   "${{ github.event_name == 'merge_group' && format('{0}-mq-{1}', github.workflow, github.event.merge_group.head_sha) || format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) }}";
-const PREFLIGHT_BASE = `--base "$${PREFLIGHT_BASE_VARIABLE}"`;
 // ADR-CHK-0007 rule 11: two partition jobs over one plan and one aggregator that carries the
 // required check name. Each partition job runs the lane; only gate-rest runs the release
 // profile gate. The aggregator runs no check node.
@@ -249,6 +254,7 @@ const PREFLIGHT_AGGREGATOR_COMMANDS = [
   '--exclude-report "$RUNNER_TEMP/gate-reports/devai-gate-report-rest"',
   '--include-result "${{ needs.gate-cli.result }}"',
   '--exclude-result "${{ needs.gate-rest.result }}"',
+  '--require-projection true',
 ];
 // The aggregator step's whole script, line by line. Matched exactly after continuation
 // lines are joined and each line is trimmed, so no `||`, `;`, `&`, `set +e`, or added
@@ -290,10 +296,12 @@ function preflightLaneCommands(jobName) {
       'pnpm run release:bootstrap',
       ...PREFLIGHT_BOOTSTRAP_GUARD,
     ],
-    [PREFLIGHT_STEP_ID]: [`check --preflight --run ${PREFLIGHT_BASE}`],
+    [PREFLIGHT_STEP_ID]: [
+      `node scripts/process/ci-partition/capture-run.mjs preflight "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-preflight-${jobName === 'gate-cli' ? 'cli' : 'rest'}" -- node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json`,
+    ],
     affected: [
-      `check --affected --run ${PREFLIGHT_BASE} ${job.partition}`,
-      ...(job.releaseGate ? [`pnpm run release:pr-gate -- "$${PREFLIGHT_BASE_VARIABLE}"`] : []),
+      `capture-run.mjs affected-${jobName === 'gate-cli' ? 'include' : 'exclude'} "$DEVAI_PREFLIGHT_BASE"`,
+      ...(job.releaseGate ? ['capture-run.mjs release "$DEVAI_PREFLIGHT_BASE"'] : []),
     ],
   };
 }
@@ -1383,6 +1391,94 @@ function checkPreflightWorkflow(file, workflow, source, findings, pins) {
           ),
         );
     }
+    const gitSteps = [
+      ['provision-git', 'provision'],
+      ['verify-git', 'verify'],
+    ];
+    if (
+      !String(steps[0]?.uses ?? '').startsWith('actions/checkout@') ||
+      steps[1]?.uses !== SHARED_SETUP_ACTION ||
+      gitSteps.some(([id, command], index) => {
+        const step = steps[index + 2];
+        return (
+          step?.id !== id ||
+          step.run !== `node scripts/process/ci-partition/integrated.mjs ${command}` ||
+          Object.keys(step).some((key) => !['name', 'id', 'run'].includes(key))
+        );
+      })
+    )
+      findings.push(
+        finding(
+          'CI_PREFLIGHT_GATE_INVALID',
+          file,
+          `jobs.${jobName} must provision and verify Git immediately after checkout and setup`,
+        ),
+      );
+    const side = jobName === 'gate-cli' ? 'cli' : 'rest';
+    const mode = jobName === 'gate-cli' ? 'include' : 'exclude';
+    const affectedScript = [
+      'set -euo pipefail',
+      'umask 077',
+      ...(partition.releaseGate
+        ? [
+            'node scripts/process/ci-partition/capture-run.mjs release "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-release-gate-rest" -- pnpm run release:pr-gate -- "$DEVAI_PREFLIGHT_BASE"',
+          ]
+        : []),
+      `private="$RUNNER_TEMP/devai-gate-private-${side}"`,
+      `mkdir -p "$RUNNER_TEMP/devai-gate-report-${side}"`,
+      'status=0',
+      `node scripts/process/ci-partition/capture-run.mjs affected-${mode} "$DEVAI_PREFLIGHT_BASE" "$private" -- node .devai/state/pr-bootstrap/cli/bin.js check --affected --run --base "$DEVAI_PREFLIGHT_BASE" --partition-${mode} test:cli --as-role inspector --write --format json || status=$?`,
+      `node scripts/process/ci-partition/project-report.mjs ${mode} "$private/stdout" "$RUNNER_TEMP/devai-gate-report-${side}/report.json" || status=1`,
+      'exit "$status"',
+    ];
+    const preflight = laneSteps.find((step) => step.id === PREFLIGHT_STEP_ID);
+    const preflightLines = logicalScriptLines(preflight?.run ?? '');
+    const expectedBind = `node scripts/process/ci-partition/capture-run.mjs bind "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-bind-${side}" -- node .devai/state/pr-bootstrap/cli/bin.js init bind --target . --as-role architect --write --format json`;
+    if (
+      preflightLines.filter((line) => line === expectedBind).length !== 1 ||
+      preflightLines.some(
+        (line) =>
+          (line.includes('pr-bootstrap/cli/bin.js init bind') ||
+            line.includes('capture-run.mjs bind')) &&
+          line !== expectedBind,
+      )
+    )
+      findings.push(
+        finding(
+          'CI_PREFLIGHT_GATE_INVALID',
+          file,
+          `jobs.${jobName} must capture bind output privately`,
+        ),
+      );
+    const expectedPreflight = `node scripts/process/ci-partition/capture-run.mjs preflight "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-preflight-${side}" -- node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json`;
+    if (
+      preflightLines.filter((line) => line === expectedPreflight).length !== 1 ||
+      preflightLines.some(
+        (line) =>
+          (line.includes('check --preflight --run') ||
+            line.includes('capture-run.mjs preflight')) &&
+          line !== expectedPreflight,
+      )
+    )
+      findings.push(
+        finding(
+          'CI_PREFLIGHT_GATE_INVALID',
+          file,
+          `jobs.${jobName} must capture preflight output privately`,
+        ),
+      );
+    const affected = laneSteps.find((step) => step.id === 'affected');
+    if (
+      affected?.shell !== 'bash' ||
+      JSON.stringify(logicalScriptLines(affected?.run ?? '')) !== JSON.stringify(affectedScript)
+    )
+      findings.push(
+        finding(
+          'CI_PREFLIGHT_GATE_INVALID',
+          file,
+          `jobs.${jobName} must capture and project its partition report without exposing raw output`,
+        ),
+      );
     if (object(job.env)[PREFLIGHT_BASE_VARIABLE] !== PREFLIGHT_BASE_BINDING)
       findings.push(
         finding(
@@ -1444,7 +1540,13 @@ function checkPreflightWorkflow(file, workflow, source, findings, pins) {
     const uploads = steps.filter(
       (step) => typeof step.uses === 'string' && step.uses.startsWith('actions/upload-artifact@'),
     );
-    if (uploads.length !== 1 || object(uploads[0]?.with).name !== partition.artifact)
+    if (
+      uploads.length !== 1 ||
+      object(uploads[0]?.with).name !== partition.artifact ||
+      uploads[0]?.if !== 'always()' ||
+      object(uploads[0]?.with).path !==
+        '${{ runner.temp }}/devai-gate-report-' + side + '/report.json'
+    )
       findings.push(
         finding(
           'CI_PREFLIGHT_GATE_INVALID',

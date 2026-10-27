@@ -45,6 +45,14 @@ jobs:
           setup-pnpm: 'true'
           cache: pnpm
 
+      - name: Provision manifest Git
+        id: provision-git
+        run: node scripts/process/ci-partition/integrated.mjs provision
+
+      - name: Verify manifest Git
+        id: verify-git
+        run: node scripts/process/ci-partition/integrated.mjs verify
+
       # The bootstrap output is keyed by the digest of the TypeScript inputs it
       # compiles, so a candidate that changes no source restores the runner
       # instead of compiling it; a stale key only causes a recompile
@@ -156,24 +164,20 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "version=1.5.1" >> "$GITHUB_OUTPUT"
           echo "provenance_sha256=$actual_provenance_sha256" >> "$GITHUB_OUTPUT"
-          node .devai/state/pr-bootstrap/cli/bin.js init bind --target . --as-role architect --write --format json
-          node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json
+          node scripts/process/ci-partition/capture-run.mjs bind "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-bind-cli" -- node .devai/state/pr-bootstrap/cli/bin.js init bind --target . --as-role architect --write --format json
+          node scripts/process/ci-partition/capture-run.mjs preflight "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-preflight-cli" -- node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json
 
       - name: Affected checks owned by test:cli
         id: affected
         shell: bash
-        # The gate invocation is the local one (ADR-CHK-0001 IA-003) on one side of the
-        # partitioned plan (ADR-CHK-0007 rule 11); on failure its one-line report is
-        # summarized per failing node so the log names it (#248).
         run: |
           set -euo pipefail
-          report="$RUNNER_TEMP/devai-gate-report-cli/report.json"
+          umask 077
+          private="$RUNNER_TEMP/devai-gate-private-cli"
           mkdir -p "$RUNNER_TEMP/devai-gate-report-cli"
           status=0
-          node .devai/state/pr-bootstrap/cli/bin.js check --affected --run --base "$DEVAI_PREFLIGHT_BASE" --partition-include test:cli --as-role inspector --write --format json | tee "$report" || status=$?
-          if [ "$status" -ne 0 ]; then
-            node scripts/process/summarize-check-report.mjs "$report" || true
-          fi
+          node scripts/process/ci-partition/capture-run.mjs affected-include "$DEVAI_PREFLIGHT_BASE" "$private" -- node .devai/state/pr-bootstrap/cli/bin.js check --affected --run --base "$DEVAI_PREFLIGHT_BASE" --partition-include test:cli --as-role inspector --write --format json || status=$?
+          node scripts/process/ci-partition/project-report.mjs include "$private/stdout" "$RUNNER_TEMP/devai-gate-report-cli/report.json" || status=1
           exit "$status"
 
       # The aggregator reads this report; a missing one fails the gate (ADR-CHK-0007 rule 11).
@@ -207,6 +211,14 @@ jobs:
           setup-pnpm: 'true'
           cache: pnpm
 
+      - name: Provision manifest Git
+        id: provision-git
+        run: node scripts/process/ci-partition/integrated.mjs provision
+
+      - name: Verify manifest Git
+        id: verify-git
+        run: node scripts/process/ci-partition/integrated.mjs verify
+
       # The bootstrap output is keyed by the digest of the TypeScript inputs it
       # compiles, so a candidate that changes no source restores the runner
       # instead of compiling it; a stale key only causes a recompile
@@ -318,8 +330,8 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "version=1.5.1" >> "$GITHUB_OUTPUT"
           echo "provenance_sha256=$actual_provenance_sha256" >> "$GITHUB_OUTPUT"
-          node .devai/state/pr-bootstrap/cli/bin.js init bind --target . --as-role architect --write --format json
-          node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json
+          node scripts/process/ci-partition/capture-run.mjs bind "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-bind-rest" -- node .devai/state/pr-bootstrap/cli/bin.js init bind --target . --as-role architect --write --format json
+          node scripts/process/ci-partition/capture-run.mjs preflight "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-preflight-rest" -- node .devai/state/pr-bootstrap/cli/bin.js check --preflight --run --base "$DEVAI_PREFLIGHT_BASE" --as-role inspector --write --format json
           # Gate invariant producers (ADR-SCR-0013): trace resolution for INV-DEVAI-002 and the
           # exact-head scorecard composition for INV-HARNESS-006, blueprint validation of the
           # committed gate fixture for INV-DEVAI-010, and pack resolution against the committed
@@ -332,19 +344,15 @@ jobs:
       - name: Affected checks and profile-selected candidate preflight
         id: affected
         shell: bash
-        # The gate invocation is the local one (ADR-CHK-0001 IA-003) on one side of the
-        # partitioned plan (ADR-CHK-0007 rule 11); on failure its one-line report is
-        # summarized per failing node so the log names it (#248).
         run: |
           set -euo pipefail
-          pnpm run release:pr-gate -- "$DEVAI_PREFLIGHT_BASE"
-          report="$RUNNER_TEMP/devai-gate-report-rest/report.json"
+          umask 077
+          node scripts/process/ci-partition/capture-run.mjs release "$DEVAI_PREFLIGHT_BASE" "$RUNNER_TEMP/devai-release-gate-rest" -- pnpm run release:pr-gate -- "$DEVAI_PREFLIGHT_BASE"
+          private="$RUNNER_TEMP/devai-gate-private-rest"
           mkdir -p "$RUNNER_TEMP/devai-gate-report-rest"
           status=0
-          node .devai/state/pr-bootstrap/cli/bin.js check --affected --run --base "$DEVAI_PREFLIGHT_BASE" --partition-exclude test:cli --as-role inspector --write --format json | tee "$report" || status=$?
-          if [ "$status" -ne 0 ]; then
-            node scripts/process/summarize-check-report.mjs "$report" || true
-          fi
+          node scripts/process/ci-partition/capture-run.mjs affected-exclude "$DEVAI_PREFLIGHT_BASE" "$private" -- node .devai/state/pr-bootstrap/cli/bin.js check --affected --run --base "$DEVAI_PREFLIGHT_BASE" --partition-exclude test:cli --as-role inspector --write --format json || status=$?
+          node scripts/process/ci-partition/project-report.mjs exclude "$private/stdout" "$RUNNER_TEMP/devai-gate-report-rest/report.json" || status=1
           exit "$status"
 
       # The aggregator reads this report; a missing one fails the gate (ADR-CHK-0007 rule 11).
@@ -435,4 +443,4 @@ jobs:
         run: |
           set -euo pipefail
           test "${{ needs.native-apfs.result }}" = "success"
-          node scripts/aggregate-gate-partitions.mjs --include-report "$RUNNER_TEMP/gate-reports/devai-gate-report-cli" --exclude-report "$RUNNER_TEMP/gate-reports/devai-gate-report-rest" --include-result "${{ needs.gate-cli.result }}" --exclude-result "${{ needs.gate-rest.result }}"
+          node scripts/aggregate-gate-partitions.mjs --include-report "$RUNNER_TEMP/gate-reports/devai-gate-report-cli" --exclude-report "$RUNNER_TEMP/gate-reports/devai-gate-report-rest" --include-result "${{ needs.gate-cli.result }}" --exclude-result "${{ needs.gate-rest.result }}" --require-projection true
