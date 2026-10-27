@@ -14,13 +14,22 @@ affected_rules:
   - scripts/check-workflows.mjs
   - scripts/aggregate-gate-partitions.mjs
   - scripts/process/summarize-check-report.mjs
-  - scripts/process/partition-report-projection.mjs
+  - scripts/process/ci-partition/integrated.mjs
+  - scripts/process/ci-partition/verified-buffer.mjs
+  - scripts/process/ci-partition/bounded-process.mjs
+  - scripts/process/ci-partition/guards.mjs
+  - scripts/process/ci-partition/projection.mjs
+  - scripts/process/ci-partition/project-report.mjs
+  - scripts/process/ci-partition/git-signing-key.asc
+  - tests/contract/ci-git-installer-inspector.contract.test.ts
+  - tests/contract/ci-partition-inspector.contract.test.ts
   - tests/contract/summarize-check-report.contract.test.ts
   - tests/contract/aggregate-gate-partitions.contract.test.ts
   - tests/contract/pull-request-workflow.contract.test.ts
   - packages/sensors/tests/unit/alignment-partition-jobs.test.ts
   - tests/contract/pr-failure-diagnostics.test.ts
   - docs/dev/operations/remote-preflight-contract.md
+  - docs/dev/operations/workflows/pull-request-checks.md
 inspector_acceptance:
   - IA-001 -- Both Linux partition jobs execute the actual manifest Git version before planning and refuse missing, wrong, substituted, or shadowed installations without fallback.
   - IA-002 -- Partition aggregation retains all candidate, base, plan, policy digest, node ownership and PASS checks; an actual Git version mismatch remains a refusal.
@@ -51,4 +60,4 @@ Capture runner stdout, stderr, diagnostic files, and error output privately; do 
 
 Inspector acceptance requires adversarial acquisition, path, signature, data-leak and aggregation tests and a hosted Linux build with measured duration, dependencies, exact tool identity and full partition outcomes. Account for the existing 20-minute job limit; any timeout change must follow measurements and retain all checks. The original CLI failure needs its own evidence and repair, not a claim that the identity correction fixes it.
 
-A workflow change needs the Owner authorization for its exact commit under the forbidden-action policy. Review and receipt are separate from the workflow change. DEVAI AGENTS.md reserves source publication, push, merge and pull requests to appropriately authorized orchestrator operations; this record authorizes none of them.
+Evaluate each workflow-changing commit against the forbidden-action scanner, including the active ADR path-coverage exception. Where an Owner receipt is required, bind it to the exact commit; review and receipt are separate from the workflow change. DEVAI AGENTS.md reserves source publication, push, merge and pull requests to appropriately authorized orchestrator operations; this record authorizes none of them.
