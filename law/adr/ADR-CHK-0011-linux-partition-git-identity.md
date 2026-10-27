@@ -1,0 +1,54 @@
+---
+id: ADR-CHK-0011
+title: Bind Linux partition plans to the manifest Git version
+type: adr
+status: proposed
+date: 2026-10-27
+authority: Architect
+supersedes: []
+provenance:
+  - law/adr/ADR-CHK-0002-toolchain-manifest.md
+  - law/adr/ADR-CHK-0007-bounded-parallel-check-plan-execution.md
+affected_rules:
+  - .github/workflows/pull-request-checks.yml
+  - scripts/check-workflows.mjs
+  - scripts/aggregate-gate-partitions.mjs
+  - scripts/process/summarize-check-report.mjs
+  - scripts/process/partition-report-projection.mjs
+  - tests/contract/summarize-check-report.contract.test.ts
+  - tests/contract/aggregate-gate-partitions.contract.test.ts
+  - tests/contract/pull-request-workflow.contract.test.ts
+  - packages/sensors/tests/unit/alignment-partition-jobs.test.ts
+  - tests/contract/pr-failure-diagnostics.test.ts
+  - docs/dev/operations/remote-preflight-contract.md
+inspector_acceptance:
+  - IA-001 -- Both Linux partition jobs execute the actual manifest Git version before planning and refuse missing, wrong, substituted, or shadowed installations without fallback.
+  - IA-002 -- Partition aggregation retains all candidate, base, plan, policy digest, node ownership and PASS checks; an actual Git version mismatch remains a refusal.
+  - IA-003 -- Acquisition refuses altered source and fails closed when the reviewed publisher signature and signing-key binding are unavailable or invalid.
+  - IA-004 -- Failure diagnostics disclose only bounded validated structural information and never raw untrusted test output or untrusted GitHub workflow commands.
+  - IA-005 -- A real hosted Linux trial records toolchain dependencies and end-to-end duration without treating a test failure or timeout as a pass.
+---
+
+# Linux partition Git identity
+
+## Status
+
+Proposed. This record grants no workflow or publication authority. Implementation and independent acceptance remain outstanding.
+
+## Context
+
+On run 40569422192, the two Linux partitions observed Git 2.55.0 and 2.56.0. The existing preflight checked Git major while the runner bound the complete observed version into task keys; two Git-dependent task keys and the task-policy digest consequently differed. The aggregate also reported a separate failed CLI test. Passing preflight does not establish identical plan inputs or explain that failure.
+
+## Decision proposed
+
+Before either Linux partition plans or runs affected checks, provision and verify the exact Git version declared by the materialized toolchain manifest. The current version is 2.47.3. A separately reviewed source binding must match that manifest and include an immutable source digest and an independently authorized developer signing-key identity. Verify the source and signature before extraction or execution. Reject mismatched manifest, untrusted or invalid signature, acquisition or installation failure, incorrect version, and path shadowing. Never substitute a system Git on failure. Check exact candidate and base after installation. Do not hand-edit generated configuration.
+
+Preserve the runner's full actual version observation and the aggregate's existing equality, ownership, and outcome requirements. A source digest does not prove identical binaries or an authenticated publisher; signer trust and actual hosted compatibility must be independently established. The native APFS job remains outside the Linux pin.
+
+Capture runner stdout, stderr, diagnostic files, and error output privately; do not tee raw data into logs or upload raw data. The published partition report must be a strictly validated projection sufficient to retain every existing aggregate condition; aggregate findings, summaries, errors, and malformed-input handling must not interpolate untrusted text. The projection must preserve all fields and semantics needed for every existing equality and failure check, and fail closed if it cannot do so. Report only bounded validated diagnostic categories and, where a reporter can be bound to the exact run, hashed file identities and numeric test ordinals. Do not publish untrusted stdout, stderr, assertion values, paths, test names or arbitrary error messages. A missing or unbound diagnostic remains unavailable and does not change the failed result. Do not alter existing assertions to accommodate this decision.
+
+## Acceptance and authority
+
+Inspector acceptance requires adversarial acquisition, path, signature, data-leak and aggregation tests and a hosted Linux build with measured duration, dependencies, exact tool identity and full partition outcomes. Account for the existing 20-minute job limit; any timeout change must follow measurements and retain all checks. The original CLI failure needs its own evidence and repair, not a claim that the identity correction fixes it.
+
+A workflow change needs the Owner authorization for its exact commit under the forbidden-action policy. Review and receipt are separate from the workflow change. DEVAI AGENTS.md reserves source publication, push, merge and pull requests to appropriately authorized orchestrator operations; this record authorizes none of them.
