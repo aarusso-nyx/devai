@@ -1710,6 +1710,16 @@ function checkPreflightWorkflow(file, workflow, source, findings, pins) {
         finding('CI_PREFLIGHT_TIMEOUT_MISSING', file, `jobs.${name} must declare timeout-minutes`),
       );
     }
+    const jobBudgets = { 'gate-cli': 30, 'gate-rest': 30, 'native-apfs': 15, gate: 10 };
+    if (Object.hasOwn(jobBudgets, name) && job['timeout-minutes'] !== jobBudgets[name]) {
+      findings.push(
+        finding(
+          'CI_PREFLIGHT_TIMEOUT_INVALID',
+          file,
+          `jobs.${name} must retain its bounded job timeout`,
+        ),
+      );
+    }
 
     const steps = Array.isArray(job.steps) ? job.steps.map(object) : [];
     for (const [index, step] of steps.entries()) {

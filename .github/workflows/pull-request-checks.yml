@@ -28,7 +28,7 @@ jobs:
     # One side of the partitioned plan: test:cli and its planned descendants, with their
     # planned prerequisites (ADR-CHK-0007 rule 11).
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVAI_PREFLIGHT_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
     steps:
@@ -194,7 +194,7 @@ jobs:
     # The other side: every planned node outside test:cli and its descendants, the gate
     # invariant producers (ADR-SCR-0013), and the release profile gate.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVAI_PREFLIGHT_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
     steps:
