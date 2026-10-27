@@ -11,9 +11,20 @@
 // Stdout is one JSON line, { ok, findings: [{ code, detail }] }.
 // Exit codes: 0 pass, 1 aggregate failure, 2 usage error.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isProjectedReport } from './process/ci-partition/projection.mjs';
 
 const RESULTS = new Set(['success', 'failure', 'cancelled', 'skipped']);
 const OWNED_DISPOSITIONS = new Set(['executed', 'reused', 'aborted', 'blocked-environment']);
@@ -40,9 +51,16 @@ function plannedIds(report) {
  * Pure aggregation. `include` and `exclude` are runner reports (undefined when missing);
  * the results are the partition jobs' results. Returns { ok, findings }.
  */
-export function aggregateGatePartitions({ include, exclude, includeResult, excludeResult }) {
+export function aggregateGatePartitions({
+  include,
+  exclude,
+  includeResult,
+  excludeResult,
+  requireProjection = false,
+}) {
   const findings = [];
-  const add = (code, detail) => findings.push({ code, detail });
+  // Findings can be printed in CI logs. Never expose values read from a report.
+  const add = (code, _detail) => findings.push({ code, detail: code });
   for (const [side, result] of [
     ['include', includeResult],
     ['exclude', excludeResult],
@@ -68,6 +86,16 @@ export function aggregateGatePartitions({ include, exclude, includeResult, exclu
       add('PARTITION_REPORT_MISMATCH', `${label} differs: ${String(left)} vs ${String(right)}`);
     }
   };
+  if (
+    requireProjection ||
+    include.projectionSchema !== undefined ||
+    exclude.projectionSchema !== undefined
+  ) {
+    if (!isProjectedReport(include, 'include') || !isProjectedReport(exclude, 'exclude')) {
+      add('PARTITION_REPORT_MISMATCH', 'Invalid projection');
+      return { ok: false, findings };
+    }
+  }
   same('candidate', (report) => report.plan?.repository?.commit);
   same('base', (report) => report.plan?.baseCommit ?? null);
   same('descriptor digest', (report) => report.plan?.descriptorDigest);
@@ -142,7 +170,7 @@ export function aggregateGatePartitions({ include, exclude, includeResult, exclu
 }
 
 /** One report from a file, or from a directory holding exactly one `.json` file. */
-function loadReport(path) {
+function loadReport(path, strict = false) {
   const absolute = resolve(path);
   if (!existsSync(absolute)) return { missing: true };
   let file = absolute;
@@ -152,7 +180,28 @@ function loadReport(path) {
     if (candidates.length > 1) return { extra: candidates };
     file = join(absolute, candidates[0]);
   }
-  const text = readFileSync(file, 'utf8');
+  let text;
+  if (strict) {
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const limit = 64 * 1024 * 1024;
+      const info = fstatSync(fd);
+      if (!info.isFile() || info.size > limit) return { missing: true };
+      const bytes = Buffer.allocUnsafe(limit + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const n = readSync(fd, bytes, length, bytes.length - length, null);
+        if (n === 0) break;
+        length += n;
+      }
+      if (length > limit) return { missing: true };
+      text = bytes.subarray(0, length).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } else {
+    text = readFileSync(file, 'utf8');
+  }
   for (const line of text.split('\n').reverse()) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('{')) continue;
@@ -173,6 +222,7 @@ function parseArguments(argv) {
     '--exclude-report': 'excludeReport',
     '--include-result': 'includeResult',
     '--exclude-result': 'excludeResult',
+    '--require-projection': 'requireProjection',
   };
   for (let index = 0; index < argv.length; index += 2) {
     const key = flags[argv[index]];
@@ -180,7 +230,14 @@ function parseArguments(argv) {
     if (key === undefined || value === undefined || values[key] !== undefined) return undefined;
     values[key] = value;
   }
-  if (Object.keys(values).length !== 4) return undefined;
+  if (
+    !['includeReport', 'excludeReport', 'includeResult', 'excludeResult'].every(
+      (key) => values[key] !== undefined,
+    )
+  )
+    return undefined;
+  if (values.requireProjection !== undefined && values.requireProjection !== 'true')
+    return undefined;
   if (!RESULTS.has(values.includeResult) || !RESULTS.has(values.excludeResult)) return undefined;
   return values;
 }
@@ -195,19 +252,20 @@ function main(argv) {
     return 2;
   }
   const extra = [];
-  const load = (side, path) => {
-    const loaded = loadReport(path);
+  const load = (path) => {
+    const loaded = loadReport(path, args.requireProjection === 'true');
     if (loaded.extra !== undefined)
-      extra.push({ code: 'PARTITION_EXTRA_REPORT', detail: `${side}: ${loaded.extra.join(', ')}` });
+      extra.push({ code: 'PARTITION_EXTRA_REPORT', detail: 'PARTITION_EXTRA_REPORT' });
     return loaded.report;
   };
-  const include = load('include', args.includeReport);
-  const exclude = load('exclude', args.excludeReport);
+  const include = load(args.includeReport);
+  const exclude = load(args.excludeReport);
   const aggregate = aggregateGatePartitions({
     include,
     exclude,
     includeResult: args.includeResult,
     excludeResult: args.excludeResult,
+    requireProjection: args.requireProjection === 'true',
   });
   const findings = [...extra, ...aggregate.findings];
   const ok = findings.length === 0;
@@ -216,5 +274,10 @@ function main(argv) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2));
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch {
+    process.stderr.write('PARTITION_REPORT_READ_FAILED\n');
+    process.exitCode = 1;
+  }
 }
