@@ -80,9 +80,12 @@ const policy = readJson<{
   };
 }>('law/policy/adr-validation.json');
 const adrRoot = resolve(ROOT, 'law/adr');
-const paths = readdirSync(adrRoot)
+const sourceAdrFile = 'ADR-AUT-0009-exact-source-file-application.md';
+const currentPaths = readdirSync(adrRoot)
   .filter((name) => name.endsWith('.md'))
   .sort();
+// Keep the reviewed reconciliation/RC population intact and test the one new proposal separately.
+const paths = currentPaths.filter((name) => name !== sourceAdrFile);
 const records = paths.flatMap((name): AdrRecordFixture[] => {
   const path = resolve(adrRoot, name);
   const exception = policy.exception_catalog.entries.find((entry) => entry.path === name);
@@ -129,6 +132,41 @@ const reconciliationPaths = preGitPaths.filter((path) => path !== ciFile);
 const reconciliationRecords = preGitRecords.filter((record) => record.adr_id !== CI_ADR);
 
 describe('ADR-EVI-0007 bounded authoring contract', () => {
+  it('accounts separately for the proposed source application record without granting authority', () => {
+    expect(currentPaths).toHaveLength(paths.length + 1);
+    expect(currentPaths.filter((name) => name === sourceAdrFile)).toEqual([sourceAdrFile]);
+    const text = readFileSync(resolve(adrRoot, sourceAdrFile), 'utf8');
+    const fm = parseYaml(/^---\n([\s\S]*?)\n---\n/u.exec(text)?.[1] ?? '') as Record<
+      string,
+      unknown
+    >;
+    expect(fm).toMatchObject({
+      id: 'ADR-AUT-0009',
+      status: 'proposed',
+      authority: 'Architect',
+      supersedes: [],
+    });
+    const sourceRecord: AdrRecordFixture = {
+      file: `law/adr/${sourceAdrFile}`,
+      adr_id: String(fm.id),
+      title: String(fm.title),
+      status: 'proposed',
+      date: fm.date as string | null,
+      format: 'v2',
+      supersedes: fm.supersedes as string[],
+      affected_rules: fm.affected_rules as string[],
+    };
+    const before = resolveAdrFixture(records, paths.length);
+    const after = resolveAdrFixture([...records, sourceRecord], currentPaths.length);
+    expect(after.ok).toBe(true);
+    expect(after.adrs.filter((record) => record.adr_id !== 'ADR-AUT-0009')).toEqual(before.adrs);
+    expect(after.adrs.find((record) => record.adr_id === 'ADR-AUT-0009')).toMatchObject({
+      effective: false,
+      effective_affected_rules: [],
+    });
+    expect(after.subject_authorities).toEqual(before.subject_authorities);
+    expect(after.effective_authorities).toEqual(before.effective_authorities);
+  });
   it('validates accepted frontmatter, required body sections and exact non-superseding subjects', () => {
     expect(getValidator('adr-v2.schema.json')(metadata)).toBe(true);
     expect(metadata).toMatchObject({
