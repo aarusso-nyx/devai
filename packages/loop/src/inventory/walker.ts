@@ -63,6 +63,23 @@ export function withInventoryReadSnapshot<T>(operation: () => T, admit?: Invento
   );
 }
 
+/** Give a regeneration its own cache, while retaining an enclosing admission rule. */
+export function withIndependentInventoryReadSnapshot<T>(
+  operation: () => T,
+  admit?: InventoryAdmission,
+): T {
+  const effectiveAdmission = admit ?? inventoryReadSnapshot.getStore()?.admit;
+  return inventoryReadSnapshot.run(
+    {
+      ...(effectiveAdmission === undefined ? {} : { admit: effectiveAdmission }),
+      walks: new Map(),
+      sources: new Map(),
+      values: new Map(),
+    },
+    operation,
+  );
+}
+
 /** Whether a path outside a walk, such as a named governance file, may enter the inventory. */
 export function inventoryAdmits(absolutePath: string): boolean {
   const admit = inventoryReadSnapshot.getStore()?.admit;

@@ -11,7 +11,7 @@ import { discoverTests } from './test-discoverer.js';
 import {
   inventoryAdmits,
   walkFiles,
-  withInventoryReadSnapshot,
+  withIndependentInventoryReadSnapshot,
   type InventoryAdmission,
 } from './walker.js';
 
@@ -100,8 +100,7 @@ const DEFAULT_GOVERNANCE_FILES = [
 
 export async function regenerateInventory(opts: RegenOptions): Promise<InventoryRecord> {
   const { admitFile } = opts;
-  if (admitFile === undefined) return buildInventory(opts);
-  return withInventoryReadSnapshot(() => buildInventory(opts), admitFile);
+  return withIndependentInventoryReadSnapshot(() => buildInventory(opts), admitFile);
 }
 
 async function buildInventory(opts: RegenOptions): Promise<InventoryRecord> {
