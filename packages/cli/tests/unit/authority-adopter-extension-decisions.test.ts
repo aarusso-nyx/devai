@@ -267,10 +267,10 @@ afterAll(() => {
 });
 
 describe('ADR-AUT-0003 fixture binding under the ADR-AUT-0004 class verbs', () => {
-  it('pins constitution 1.1.0 and binds the reference source', () => {
+  it('pins constitution 1.1.1 and binds the reference source', () => {
     expect(
       parseConstitutionVersion(readFileSync(join(repo, '.devai/pin/constitution.md'), 'utf8')),
-    ).toBe('1.1.0');
+    ).toBe('1.1.1');
     expect(
       JSON.parse(readFileSync(join(repo, '.devai/config/adopter-policy-binding.json'), 'utf8')),
     ).toMatchObject({ policy_id: 'detran.devai-adoption', source_path: SOURCE });

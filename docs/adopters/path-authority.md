@@ -329,3 +329,30 @@ and receipt untouched. The codes are listed in the
 | `ADOPTER_AUTHORITY_ARCHITECTURE_SELECTORS_REQUIRED` | The architecture class is declared without selectors.                                               |
 | `ADOPTER_AUTHORITY_EXTENSION_ID_RESERVED`           | `extension_id` equals `devai-adopter-authority`.                                                    |
 | `ADOPTER_AUTHORITY_SOURCE_UNAVAILABLE`              | The receipt names a source that is missing or invalid at a governed write or in `doctor`.           |
+
+## Proposed exact documentation implementation specialization
+
+[ADR-AUT-0008](../../law/adr/ADR-AUT-0008-exact-documentation-implementation.md)
+proposes a separate core specialization for a finite list of executable
+implementation files under `docs/`. This is candidate documentation, not an
+available permission under constitution 1.1.0 or STYNX's observed 1.0.2 pin.
+Neither adding the source block nor naming version 1.1.1 activates it.
+
+The proposed source shape is closed and contains only a nonempty unique `files`
+list. Each entry must be an exact canonical executable source path; directory
+and glob grants are refused. Human documentation, architectural specifications,
+schemas, and tests remain outside the specialization. Unlisted documentation
+stays Architect-owned. Existing test authority is preserved.
+
+Only the exact proposed constitution bytes and actual candidate package may
+exercise this feature in disposable qualification. Registered binding must
+validate source, constitution, package, compiled rules, and closed receipt
+provenance before ordinary authority checks can use the specialization. Missing
+or stale context fails closed. There is no environment switch or adopter-local
+bypass. The five STYNX paths motivating the proposal are listed in the ADR;
+this upstream draft neither installs that list nor changes STYNX's pin.
+
+Before any adopter uses the feature, the amendment must be accepted, an actual
+package must be qualified and released, and the adopter's exact policy and pin
+must be reviewed and bound through the supported process. None of those events
+is claimed by this preparation.
